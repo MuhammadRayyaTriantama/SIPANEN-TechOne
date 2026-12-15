@@ -43,6 +43,9 @@ CREATE TABLE pengguna (
     CONSTRAINT uq_pengguna_email
         UNIQUE (email),
 
+    CONSTRAINT chk_pengguna_peran
+        CHECK (peran IN ('petani', 'penyuluh', 'admin')),
+
     CONSTRAINT fk_pengguna_kabupaten
         FOREIGN KEY (id_kabupaten)
         REFERENCES kabupaten(id_kabupaten)
@@ -124,6 +127,9 @@ CREATE TABLE estimasi_harga (
     CONSTRAINT chk_estimasi_harga
         CHECK (harga_estimasi >= 0),
 
+    CONSTRAINT chk_estimasi_arah
+        CHECK (arah_perubahan IN ('Naik', 'Turun', 'Stabil')),
+
     CONSTRAINT fk_estimasi_komoditas
         FOREIGN KEY (id_komoditas)
         REFERENCES komoditas(id_komoditas)
@@ -149,6 +155,9 @@ CREATE TABLE sensor (
 
     CONSTRAINT uq_sensor_kode
         UNIQUE (kode_sensor),
+
+    CONSTRAINT chk_sensor_status
+        CHECK (status IN ('Aktif', 'Maintenance', 'Nonaktif')),
 
     CONSTRAINT fk_sensor_lahan
         FOREIGN KEY (id_lahan)
@@ -225,6 +234,9 @@ CREATE TABLE prediksi_panen (
 
     CONSTRAINT chk_estimasi_hasil
         CHECK (estimasi_hasil_kg >= 0),
+
+    CONSTRAINT chk_prediksi_risiko
+        CHECK (tingkat_risiko IN ('Rendah', 'Sedang', 'Tinggi')),
 
     CONSTRAINT fk_prediksi_lahan
         FOREIGN KEY (id_lahan)
