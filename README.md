@@ -43,3 +43,52 @@ Peran: Network dan IoT
 5. Akun contoh untuk login: `budi.petani@sipanen.id`, password `sipanen123`.
 
 Struktur tabel dan relasinya ada di `docs/erd/skema-relasional.md` dan `docs/erd/SIPANEN-ERD.pdf`.
+
+## REST API
+
+### GET /api/komoditas.php
+Mengambil semua komoditas.
+
+Contoh respons:
+```json
+{
+    "status": "sukses",
+    "data": [
+        {
+            "id_komoditas": 1,
+            "nama_komoditas": "Padi Ciherang",
+            "satuan": "kg"
+        },
+        {
+            "id_komoditas": 2,
+            "nama_komoditas": "Cabai Rawit Merah",
+            "satuan": "kg"
+        },
+        {
+            "id_komoditas": 3,
+            "nama_komoditas": "Bawang Merah",
+            "satuan": "kg"
+        },
+        {
+            "id_komoditas": 4,
+            "nama_komoditas": "Jagung Hibrida",
+            "satuan": "kg"
+        },
+        {
+            "id_komoditas": 5,
+            "nama_komoditas": "Kedelai Edamame",
+            "satuan": "kg"
+        },
+        {
+            "id_komoditas": 6,
+            "nama_komoditas": "Melon Golden",
+            "satuan": "kg"
+        }
+    ]
+}
+```
+
+### GET /api/komoditas.php?id={id}
+Mengambil satu komoditas berdasarkan id.
+- `200` → data ditemukan
+- `404` → `{ "status": "error", "pesan": "Komoditas tidak ditemukan" }`
