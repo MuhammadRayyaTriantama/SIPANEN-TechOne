@@ -25,12 +25,12 @@ INSERT INTO komoditas (id_komoditas, nama_komoditas, satuan) VALUES
 
 -- 3. DATA PENGGUNA (6 baris; id 5 & 6 bukan pemilik lahan)
 INSERT INTO pengguna (id_pengguna, nama, email, password_hash, peran, id_kabupaten) VALUES
-(1, 'Budi Santoso', 'budi.petani@sipanen.id', '$2y$10$hashcontohpetani001', 'petani', 1),
-(2, 'Siti Aminah', 'siti.petani@sipanen.id', '$2y$10$hashcontohpetani002', 'petani', 2),
-(3, 'Ahmad Fauzi', 'ahmad.petani@sipanen.id', '$2y$10$hashcontohpetani003', 'petani', 3),
-(4, 'Rina Kusuma', 'rina.petani@sipanen.id', '$2y$10$hashcontohpetani004', 'petani', 4),
-(5, 'Hendra Wijaya', 'hendra.penyuluh@sipanen.id', '$2y$10$hashcontohpenyuluh05', 'penyuluh', 1),
-(6, 'Dewi Kartika', 'dewi.admin@sipanen.id', '$2y$10$hashcontohadmin00006', 'admin', 5);
+(1, 'Budi Santoso', 'budi.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 1),
+(2, 'Siti Aminah', 'siti.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 2),
+(3, 'Ahmad Fauzi', 'ahmad.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 3),
+(4, 'Rina Kusuma', 'rina.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 4),
+(5, 'Hendra Wijaya', 'hendra.penyuluh@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'penyuluh', 1),
+(6, 'Dewi Kartika', 'dewi.admin@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'admin', 5);
 
 -- 4. DATA LAHAN (6 baris; id 6 sengaja belum memiliki sensor)
 INSERT INTO lahan (id_lahan, nama_lahan, luas_hektar, latitude, longitude, id_kabupaten, id_pengguna) VALUES
