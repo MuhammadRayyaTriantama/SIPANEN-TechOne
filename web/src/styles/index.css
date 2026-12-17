@@ -1,0 +1,111 @@
+@import './tokens.css';
+
+/* Font Inter dihosting lokal (Bagian 7 dan 10) */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-500-normal.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-size: 16px;
+    font-family: 'Inter', system-ui, sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-size: 1rem;
+    line-height: 1.5;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.92);
+  }
+
+  /* Kontras placeholder lolos WCAG 2.2 AA (5,77:1 di atas #FFFFFF) */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+}
+
+/* Gaya dasar peta Leaflet agar selaras dengan design tokens dan latar putih polos di luar DIY */
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+/* Target sentuh tombol zoom Leaflet minimal 44x44px sesuai WCAG 2.2 / mobile */
+.leaflet-touch .leaflet-bar a,
+.leaflet-bar a {
+  width: 44px !important;
+  height: 44px !important;
+  line-height: 44px !important;
+  font-size: 1.25rem !important;
+  color: var(--color-text) !important;
+  background-color: var(--color-surface) !important;
+}
+
+.sipanen-marker-icon,
+.sipanen-region-label-icon {
+  background: transparent;
+  border: 0;
+}
+
+/* Elevasi kartu lembut (DESIGN.md v2.0) */
+.sipanen-card {
+  box-shadow:
+    0 1px 3px rgba(36, 51, 66, 0.06),
+    0 4px 12px rgba(36, 51, 66, 0.04);
+}
+
+/* Sembunyikan bilah gulir klasik pada pita horizontal mobile agar halus saat digeser jempol */
+.sipanen-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sipanen-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

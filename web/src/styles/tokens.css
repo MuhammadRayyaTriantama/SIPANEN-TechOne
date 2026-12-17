@@ -1,0 +1,20 @@
+:root {
+  /* Palet dari dokumen SIPANEN */
+  --color-primary: #245c3a;
+  --color-secondary: #4f8a55; /* Hanya untuk ikon dan aksen visual, bukan latar teks */
+  --color-primary-soft: #e8f0e8;
+  --color-bg: #f7f9f7;
+  --color-text: #243342;
+  --color-status-safe: #2e7d32; /* Aman / berhasil */
+  --color-status-attention: #e6a23c; /* Perhatian / peringatan sedang */
+  --color-status-risk: #c83c3c; /* Risiko tinggi */
+  --color-info: #2f6f9f; /* Informasi dan label Data simulasi */
+
+  /* Turunan */
+  --color-surface: #ffffff; /* Latar kartu */
+  --color-primary-hover: #1b4a2e; /* Hover tombol utama */
+  --color-text-muted: #5b6775; /* Teks sekunder dan keterangan Data per ... */
+  --color-neutral: #5b6775; /* Status Offline, Belum ada data, Sedang diperiksa, Ditarik */
+  --color-on-primary: #ffffff; /* Teks di atas hijau utama */
+  --color-on-status-attention: #243342; /* Teks gelap di atas kuning-jingga */
+}
