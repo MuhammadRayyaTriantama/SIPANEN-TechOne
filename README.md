@@ -92,3 +92,31 @@ Contoh respons:
 Mengambil satu komoditas berdasarkan id.
 - `200` → data ditemukan
 - `404` → `{ "status": "error", "pesan": "Komoditas tidak ditemukan" }`
+
+
+## API Data Panen
+
+Endpoint ini digunakan untuk mengambil seluruh data panen yang tersimpan di database SIPANEN.
+
+- **URL:** `http://localhost/SIPANEN-TechOne/api/panen.php`
+- **Method:** `GET`
+- **Format:** JSON
+- **Status:** Berhasil diuji
+
+### Contoh Response
+
+```json
+{
+  "status": "success",
+  "total": 9,
+  "data": [
+    {
+      "id_panen": 9,
+      "tanggal_panen": "2026-12-17",
+      "jumlah_kg": "5000.00",
+      "nama_lahan": "Sawah Pakem Sejahtera",
+      "nama_komoditas": "Padi Ciherang"
+    }
+  ]
+}
+```
