@@ -44,7 +44,7 @@ CREATE TABLE pengguna (
         UNIQUE (email),
 
     CONSTRAINT chk_pengguna_peran
-        CHECK (peran IN ('petani', 'penyuluh', 'admin')),
+        CHECK (peran IN ('petani', 'penyuluh', 'pemda', 'admin')),
 
     CONSTRAINT fk_pengguna_kabupaten
         FOREIGN KEY (id_kabupaten)

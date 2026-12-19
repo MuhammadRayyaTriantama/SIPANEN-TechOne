@@ -23,14 +23,15 @@ INSERT INTO komoditas (id_komoditas, nama_komoditas, satuan) VALUES
 (5, 'Kedelai Edamame', 'kg'),
 (6, 'Melon Golden', 'kg');
 
--- 3. DATA PENGGUNA (6 baris; id 5 & 6 bukan pemilik lahan)
+-- 3. DATA PENGGUNA (7 baris; id 5, 6 & 7 bukan pemilik lahan)
 INSERT INTO pengguna (id_pengguna, nama, email, password_hash, peran, id_kabupaten) VALUES
 (1, 'Budi Santoso', 'budi.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 1),
 (2, 'Siti Aminah', 'siti.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 2),
 (3, 'Ahmad Fauzi', 'ahmad.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 3),
 (4, 'Rina Kusuma', 'rina.petani@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'petani', 4),
 (5, 'Hendra Wijaya', 'hendra.penyuluh@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'penyuluh', 1),
-(6, 'Dewi Kartika', 'dewi.admin@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'admin', 5);
+(6, 'Dewi Kartika', 'dewi.admin@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'admin', 5),
+(7, 'Agus Prasetyo', 'agus.pemda@sipanen.id', '$2y$10$yvBf1zjyeQ3knU1w12Smaux2OEeKAurQnKPDxxbKfGDWfs82FpCPm', 'pemda', 5);
 
 -- 4. DATA LAHAN (6 baris; id 6 sengaja belum memiliki sensor)
 INSERT INTO lahan (id_lahan, nama_lahan, luas_hektar, latitude, longitude, id_kabupaten, id_pengguna) VALUES
