@@ -10,6 +10,7 @@ const ENDPOINT_ASLI = [
   'GET /api/v1/commodities',
   'GET /api/v1/production-records',
   'GET /api/v1/production-records/:id',
+  'POST /api/v1/production-records',
 ];
 
 const mockHandlers = handlers.filter((h) => {
