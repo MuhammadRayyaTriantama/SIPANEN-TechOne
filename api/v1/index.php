@@ -19,11 +19,18 @@ function gagal($pesan, $kode, $status) {
     exit;
 }
 
+// Pasangan id kabupaten di database dengan id wilayah yang dipakai frontend
+const PETA_WILAYAH = [
+    1 => 'reg-sleman',
+    2 => 'reg-bantul',
+    3 => 'reg-kulon-progo',
+    4 => 'reg-gunungkidul',
+    5 => 'reg-kota-yk',
+];
+
 // Mengubah id kabupaten di database menjadi id wilayah yang dipakai frontend
 function idWilayah($idKabupaten) {
-    $peta = [1 => 'reg-sleman', 2 => 'reg-bantul', 3 => 'reg-kulon-progo',
-             4 => 'reg-gunungkidul', 5 => 'reg-kota-yk'];
-    return $peta[(int) $idKabupaten] ?? 'reg-lain-' . $idKabupaten;
+    return PETA_WILAYAH[(int) $idKabupaten] ?? 'reg-lain-' . $idKabupaten;
 }
 
 // Jembatan sementara: halaman yang masih data simulasi (MSW) perlu tahu peran yang login
@@ -364,6 +371,47 @@ try {
         $pdo->commit();
 
         kirim(['ok' => true]);
+    }
+
+    // GET /api/v1/farmers → daftar petani (penyuluh: kabupaten tugasnya saja, admin: semua)
+    if ($method === 'GET' && $path === '/farmers') {
+        $u = wajibLogin($pdo);
+        if (!in_array($u['peran'], ['penyuluh', 'admin'], true)) {
+            gagal('Anda tidak punya izin melihat daftar petani.', 'FORBIDDEN', 403);
+        }
+
+        $sql    = "SELECT id_pengguna, nama, id_kabupaten FROM pengguna WHERE peran = 'petani'";
+        $params = [];
+
+        // Penyuluh hanya boleh melihat petani di kabupaten tugasnya
+        if ($u['peran'] === 'penyuluh') {
+            $sql     .= ' AND id_kabupaten = ?';
+            $params[] = $u['id_kabupaten'];
+        }
+
+        // Filter wilayah dari frontend (contoh: reg-sleman), diubah dulu ke id kabupaten
+        if (!empty($_GET['region_id'])) {
+            $idKab = array_search($_GET['region_id'], PETA_WILAYAH, true);
+            if ($idKab === false) {
+                gagal('Wilayah tidak ditemukan.', 'VALIDATION_ERROR', 400);
+            }
+            if ($u['peran'] === 'penyuluh' && $idKab !== (int) $u['id_kabupaten']) {
+                gagal('Wilayah di luar penugasan penyuluh.', 'FORBIDDEN', 403);
+            }
+            $sql     .= ' AND id_kabupaten = ?';
+            $params[] = $idKab;
+        }
+
+        $stmt = $pdo->prepare($sql . ' ORDER BY nama');
+        $stmt->execute($params);
+
+        $data = array_map(fn($r) => [
+            'id'        => (string) $r['id_pengguna'],
+            'full_name' => $r['nama'],
+            'region_id' => idWilayah($r['id_kabupaten']),
+        ], $stmt->fetchAll());
+
+        kirim($data);
     }
 
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
