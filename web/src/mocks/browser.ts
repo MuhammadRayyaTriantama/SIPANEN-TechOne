@@ -8,6 +8,7 @@ const ENDPOINT_ASLI = [
   'POST /api/v1/auth/refresh',
   'GET /api/v1/me',
   'GET /api/v1/commodities',
+  'GET /api/v1/farmers',
   'GET /api/v1/production-records',
   'GET /api/v1/production-records/:id',
   'POST /api/v1/production-records',
