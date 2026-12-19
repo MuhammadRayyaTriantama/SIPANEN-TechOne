@@ -266,3 +266,25 @@ CREATE TABLE peringatan_dini (
         ON DELETE RESTRICT
         ON UPDATE CASCADE
 ) ENGINE=InnoDB;
+
+-- 12. TABEL RIWAYAT PANEN (catatan koreksi dan penghapusan data panen)
+CREATE TABLE riwayat_panen (
+    id_riwayat INT AUTO_INCREMENT,
+    id_panen INT NOT NULL,
+    aksi VARCHAR(10) NOT NULL,
+    alasan VARCHAR(500) NOT NULL,
+    data_lama TEXT NOT NULL,
+    id_pengguna INT NOT NULL,
+    waktu DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (id_riwayat),
+
+    CONSTRAINT chk_riwayat_aksi
+        CHECK (aksi IN ('ubah', 'hapus')),
+
+    CONSTRAINT fk_riwayat_pengguna
+        FOREIGN KEY (id_pengguna)
+        REFERENCES pengguna(id_pengguna)
+        ON DELETE RESTRICT
+        ON UPDATE CASCADE
+) ENGINE=InnoDB;
