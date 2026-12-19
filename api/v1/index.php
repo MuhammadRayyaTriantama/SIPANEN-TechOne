@@ -1,6 +1,8 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
 require __DIR__ . '/../../config/database.php';
+require __DIR__ . '/../../models/panen.php';
+date_default_timezone_set('Asia/Jakarta');
 session_start();
 
 // Mengirim data sukses dalam format yang diharapkan frontend: { data, meta }
@@ -64,6 +66,17 @@ function wajibLogin(PDO $pdo): array {
         gagal('Sesi berakhir, silakan masuk lagi', 'UNAUTHENTICATED', 401);
     }
     return $u;
+}
+
+// Batas data panen yang boleh dilihat sesuai peran (kontrol akses berbasis peran)
+function syaratAkses(array $u): array {
+    if ($u['peran'] === 'petani') {
+        return ['l.id_pengguna = ?', [$u['id_pengguna']]];      // hanya lahan miliknya
+    }
+    if ($u['peran'] === 'penyuluh') {
+        return ['l.id_kabupaten = ?', [$u['id_kabupaten']]];    // hanya kabupaten tugasnya
+    }
+    return ['1 = 1', []];                                        // admin melihat semua
 }
 
 // Membaca isi permintaan berformat JSON (dari fetch frontend) menjadi array PHP
@@ -166,21 +179,25 @@ try {
         kirim($data);
     }
 
-    // GET /api/v1/production-records → riwayat panen per halaman, bisa difilter komoditas
+    // GET /api/v1/production-records → riwayat panen sesuai hak akses, per halaman
     if ($method === 'GET' && $path === '/production-records') {
+        $u = wajibLogin($pdo);
+
         $page     = max(1, (int) ($_GET['page'] ?? 1));
         $pageSize = min(100, max(1, (int) ($_GET['page_size'] ?? 20)));
         $offset   = ($page - 1) * $pageSize;
 
-        $where  = '';
-        $params = [];
+        // Syarat hak akses selalu dipasang, filter komoditas hanya kalau dikirim
+        [$syarat, $params] = syaratAkses($u);
+        $where = " WHERE $syarat";
         if (!empty($_GET['commodity_id'])) {
-            $where    = ' WHERE p.id_komoditas = ?';
+            $where   .= ' AND p.id_komoditas = ?';
             $params[] = (int) $_GET['commodity_id'];
         }
 
         // Hitung total data (untuk tombol halaman berikutnya)
-        $stmt = $pdo->prepare('SELECT COUNT(*) FROM panen p' . $where);
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM panen p
+                               JOIN lahan l ON p.id_lahan = l.id_lahan' . $where);
         $stmt->execute($params);
         $total = (int) $stmt->fetchColumn();
 
@@ -198,16 +215,79 @@ try {
         ]);
     }
 
-    // GET /api/v1/production-records/{id} → detail satu catatan panen
+    // GET /api/v1/production-records/{id} → detail satu catatan panen (kalau boleh dilihat)
     if ($method === 'GET' && preg_match('#^/production-records/(\d+)$#', $path, $cocok)) {
-        $stmt = $pdo->prepare(SQL_PANEN . ' WHERE p.id_panen = ?');
-        $stmt->execute([(int) $cocok[1]]);
+        $u = wajibLogin($pdo);
+        [$syarat, $params] = syaratAkses($u);
+
+        $stmt = $pdo->prepare(SQL_PANEN . " WHERE p.id_panen = ? AND $syarat");
+        $stmt->execute(array_merge([(int) $cocok[1]], $params));
         $row = $stmt->fetch();
 
         if (!$row) {
             gagal('Catatan panen tidak ditemukan.', 'NOT_FOUND', 404);
         }
         kirim(formatPanen($row));
+    }
+
+    // POST /api/v1/production-records → simpan data panen baru
+    if ($method === 'POST' && $path === '/production-records') {
+        $u = wajibLogin($pdo);
+        if (!in_array($u['peran'], ['petani', 'penyuluh'], true)) {
+            gagal('Anda tidak punya izin menginput data panen.', 'FORBIDDEN', 403);
+        }
+        $body = bacaJson();
+
+        // 1. Periksa isian form
+        $idKomoditas = (int) ($body['commodity_id'] ?? 0);
+        $tanggal     = (string) ($body['harvest_date'] ?? '');
+        $jumlah      = (float) ($body['quantity_kg'] ?? 0);
+
+        $tgl = DateTime::createFromFormat('Y-m-d', $tanggal);
+        if (!$tgl || $tgl->format('Y-m-d') !== $tanggal) {
+            gagal('Tanggal panen tidak valid.', 'VALIDATION_ERROR', 400);
+        }
+        if ($tanggal > date('Y-m-d')) {
+            gagal('Tanggal panen tidak boleh di masa depan.', 'VALIDATION_ERROR', 400);
+        }
+        if ($jumlah <= 0) {
+            gagal('Jumlah hasil panen harus lebih dari 0', 'VALIDATION_ERROR', 400);
+        }
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM komoditas WHERE id_komoditas = ?');
+        $stmt->execute([$idKomoditas]);
+        if (!$stmt->fetchColumn()) {
+            gagal('Komoditas tidak ditemukan.', 'VALIDATION_ERROR', 400);
+        }
+
+        // 2. Tentukan petani pemilik data
+        if ($u['peran'] === 'petani') {
+            $idPetani = (int) $u['id_pengguna'];                 // petani: dirinya sendiri
+        } else {
+            $idPetani = (int) ($body['farmer_id'] ?? 0);        // penyuluh: petani yang dipilih
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM pengguna
+                                   WHERE id_pengguna = ? AND peran = 'petani' AND id_kabupaten = ?");
+            $stmt->execute([$idPetani, $u['id_kabupaten']]);
+            if (!$stmt->fetchColumn()) {
+                gagal('Petani wajib dipilih dan harus berada di kabupaten penugasan Anda.', 'VALIDATION_ERROR', 400);
+            }
+        }
+
+        // 3. Tentukan lahan: pakai land_id kalau dikirim, kalau tidak pakai lahan pertama milik petani
+        if (!empty($body['land_id'])) {
+            $stmt = $pdo->prepare('SELECT id_lahan FROM lahan WHERE id_lahan = ? AND id_pengguna = ?');
+            $stmt->execute([(int) $body['land_id'], $idPetani]);
+        } else {
+            $stmt = $pdo->prepare('SELECT id_lahan FROM lahan WHERE id_pengguna = ? ORDER BY id_lahan LIMIT 1');
+            $stmt->execute([$idPetani]);
+        }
+        $idLahan = (int) $stmt->fetchColumn();
+        if (!$idLahan) {
+            gagal('Lahan tidak ditemukan untuk petani ini.', 'VALIDATION_ERROR', 400);
+        }
+
+        // 4. Simpan memakai fungsi yang sudah ada di models/panen.php
+        tambahPanen($pdo, $tanggal, $jumlah, $idLahan, $idKomoditas);
+        kirim(['id' => (string) $pdo->lastInsertId()], 201);
     }
 
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
