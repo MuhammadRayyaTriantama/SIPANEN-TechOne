@@ -79,6 +79,58 @@ function syaratAkses(array $u): array {
     return ['1 = 1', []];                                        // admin melihat semua
 }
 
+// Memeriksa isian data panen; berhenti dengan 400 kalau ada yang salah
+function cekIsianPanen(PDO $pdo, int $idKomoditas, string $tanggal, float $jumlah): void {
+    $tgl = DateTime::createFromFormat('Y-m-d', $tanggal);
+    if (!$tgl || $tgl->format('Y-m-d') !== $tanggal) {
+        gagal('Tanggal panen tidak valid.', 'VALIDATION_ERROR', 400);
+    }
+    if ($tanggal > date('Y-m-d')) {
+        gagal('Tanggal panen tidak boleh di masa depan.', 'VALIDATION_ERROR', 400);
+    }
+    if ($jumlah <= 0) {
+        gagal('Jumlah hasil panen harus lebih dari 0', 'VALIDATION_ERROR', 400);
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM komoditas WHERE id_komoditas = ?');
+    $stmt->execute([$idKomoditas]);
+    if (!$stmt->fetchColumn()) {
+        gagal('Komoditas tidak ditemukan.', 'VALIDATION_ERROR', 400);
+    }
+}
+
+// Memeriksa alasan koreksi/hapus: wajib, 5 sampai 500 karakter
+function cekAlasan(array $body): string {
+    $alasan = trim((string) ($body['reason'] ?? ''));
+    if (mb_strlen($alasan) < 5 || mb_strlen($alasan) > 500) {
+        gagal('Alasan wajib diisi (minimal 5 karakter)', 'VALIDATION_ERROR', 400);
+    }
+    return $alasan;
+}
+
+// Mengambil satu baris panen yang boleh diubah/dihapus oleh penyuluh atau admin
+function ambilPanenUntukDiubah(PDO $pdo, array $u, int $idPanen, string $aksi): array {
+    if ($u['peran'] === 'petani') {
+        gagal("Petani tidak dapat $aksi catatan panen.", 'FORBIDDEN', 403);
+    }
+    [$syarat, $params] = syaratAkses($u);
+    $stmt = $pdo->prepare("SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg, p.id_komoditas, p.id_lahan
+                           FROM panen p JOIN lahan l ON p.id_lahan = l.id_lahan
+                           WHERE p.id_panen = ? AND $syarat");
+    $stmt->execute(array_merge([$idPanen], $params));
+    $row = $stmt->fetch();
+    if (!$row) {
+        gagal('Catatan panen tidak ditemukan.', 'NOT_FOUND', 404);
+    }
+    return $row;
+}
+
+// Mencatat perubahan ke tabel riwayat_panen (siapa, kapan, alasan, data sebelum diubah)
+function catatRiwayat(PDO $pdo, array $lama, string $aksi, string $alasan, int $idPengguna): void {
+    $stmt = $pdo->prepare('INSERT INTO riwayat_panen (id_panen, aksi, alasan, data_lama, id_pengguna)
+                           VALUES (?, ?, ?, ?, ?)');
+    $stmt->execute([$lama['id_panen'], $aksi, $alasan, json_encode($lama), $idPengguna]);
+}
+
 // Membaca isi permintaan berformat JSON (dari fetch frontend) menjadi array PHP
 function bacaJson(): array {
     $isi = json_decode(file_get_contents('php://input'), true);
@@ -242,22 +294,7 @@ try {
         $idKomoditas = (int) ($body['commodity_id'] ?? 0);
         $tanggal     = (string) ($body['harvest_date'] ?? '');
         $jumlah      = (float) ($body['quantity_kg'] ?? 0);
-
-        $tgl = DateTime::createFromFormat('Y-m-d', $tanggal);
-        if (!$tgl || $tgl->format('Y-m-d') !== $tanggal) {
-            gagal('Tanggal panen tidak valid.', 'VALIDATION_ERROR', 400);
-        }
-        if ($tanggal > date('Y-m-d')) {
-            gagal('Tanggal panen tidak boleh di masa depan.', 'VALIDATION_ERROR', 400);
-        }
-        if ($jumlah <= 0) {
-            gagal('Jumlah hasil panen harus lebih dari 0', 'VALIDATION_ERROR', 400);
-        }
-        $stmt = $pdo->prepare('SELECT COUNT(*) FROM komoditas WHERE id_komoditas = ?');
-        $stmt->execute([$idKomoditas]);
-        if (!$stmt->fetchColumn()) {
-            gagal('Komoditas tidak ditemukan.', 'VALIDATION_ERROR', 400);
-        }
+        cekIsianPanen($pdo, $idKomoditas, $tanggal, $jumlah);
 
         // 2. Tentukan petani pemilik data
         if ($u['peran'] === 'petani') {
@@ -290,9 +327,52 @@ try {
         kirim(['id' => (string) $pdo->lastInsertId()], 201);
     }
 
+    // PATCH /api/v1/production-records/{id} → koreksi data panen (penyuluh/admin, wajib alasan)
+    if ($method === 'PATCH' && preg_match('#^/production-records/(\d+)$#', $path, $cocok)) {
+        $u    = wajibLogin($pdo);
+        $lama = ambilPanenUntukDiubah($pdo, $u, (int) $cocok[1], 'mengubah');
+        $body = bacaJson();
+        $alasan = cekAlasan($body);
+
+        // Nilai yang tidak dikirim tetap memakai nilai lama
+        $idKomoditas = (int) ($body['commodity_id'] ?? $lama['id_komoditas']);
+        $tanggal     = (string) ($body['harvest_date'] ?? $lama['tanggal_panen']);
+        $jumlah      = (float) ($body['quantity_kg'] ?? $lama['jumlah_kg']);
+        cekIsianPanen($pdo, $idKomoditas, $tanggal, $jumlah);
+
+        // Transaksi: catat riwayat dan ubah data harus berhasil berdua, atau batal berdua
+        $pdo->beginTransaction();
+        catatRiwayat($pdo, $lama, 'ubah', $alasan, (int) $u['id_pengguna']);
+        $stmt = $pdo->prepare('UPDATE panen SET tanggal_panen = ?, jumlah_kg = ?, id_komoditas = ?
+                               WHERE id_panen = ?');
+        $stmt->execute([$tanggal, $jumlah, $idKomoditas, $lama['id_panen']]);
+        $pdo->commit();
+
+        kirim(['ok' => true]);
+    }
+
+    // DELETE /api/v1/production-records/{id} → hapus data panen (penyuluh/admin, wajib alasan)
+    if ($method === 'DELETE' && preg_match('#^/production-records/(\d+)$#', $path, $cocok)) {
+        $u    = wajibLogin($pdo);
+        $lama = ambilPanenUntukDiubah($pdo, $u, (int) $cocok[1], 'menghapus');
+        $alasan = cekAlasan(bacaJson());
+
+        $pdo->beginTransaction();
+        catatRiwayat($pdo, $lama, 'hapus', $alasan, (int) $u['id_pengguna']);
+        $stmt = $pdo->prepare('DELETE FROM panen WHERE id_panen = ?');
+        $stmt->execute([$lama['id_panen']]);
+        $pdo->commit();
+
+        kirim(['ok' => true]);
+    }
+
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
 
 } catch (Throwable $e) {
+    // Kalau error terjadi di tengah transaksi, batalkan semua perubahan
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log($e->getMessage());
     gagal('Terjadi kesalahan pada server.', 'INTERNAL_ERROR', 500);
 }
