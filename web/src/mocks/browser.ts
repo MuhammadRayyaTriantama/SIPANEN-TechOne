@@ -1,11 +1,16 @@
 import { setupWorker } from 'msw/browser';
 import { handlers } from './handlers';
 
-// Endpoint yang sudah dilayani backend PHP asli, jadi TIDAK dipalsukan oleh MSW
-const ENDPOINT_ASLI = ['/api/v1/commodities'];
+// Daftar "METHOD alamat" yang sudah dilayani backend PHP asli, jadi TIDAK dipalsukan MSW
+const ENDPOINT_ASLI = [
+  'GET /api/v1/commodities',
+  'GET /api/v1/production-records',
+  'GET /api/v1/production-records/:id',
+];
 
-const mockHandlers = handlers.filter(
-  (h) => !ENDPOINT_ASLI.includes(String((h.info as { path?: unknown }).path)),
-);
+const mockHandlers = handlers.filter((h) => {
+  const info = h.info as { method?: unknown; path?: unknown };
+  return !ENDPOINT_ASLI.includes(`${String(info.method)} ${String(info.path)}`);
+});
 
 export const worker = setupWorker(...mockHandlers);
