@@ -31,7 +31,7 @@ describe('Autentikasi, ganti password, dan penjaga rute SIPANEN (T-03)', () => {
   it('menampilkan teks lupa password, tautan publik, dan tanpa tombol daftar di /login (TC-AUT-05)', async () => {
     renderAppAt('/login');
     expect(
-      await screen.findByText('Lupa password? Hubungi kantor terdekat untuk pemulihan akun.'),
+        await screen.findByText('Belum punya akun? Hubungi Administrator. | Lupa password? Hubungi Administrator.'),
     ).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Tentang' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Panduan' })).toBeTruthy();

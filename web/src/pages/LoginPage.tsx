@@ -199,7 +199,7 @@ export function LoginPage() {
 
             <div className="mt-5 flex items-start gap-2 border-t border-primary-soft pt-4 text-sm text-text-muted">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-              <p>Lupa password? Hubungi kantor terdekat untuk pemulihan akun.</p>
+              <p>Belum punya akun? Hubungi Administrator. | Lupa password? Hubungi Administrator.</p>
             </div>
           </main>
         </div>

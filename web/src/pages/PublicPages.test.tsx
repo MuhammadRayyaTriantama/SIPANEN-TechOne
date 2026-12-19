@@ -44,7 +44,7 @@ describe('Halaman Publik Tentang, Panduan, dan Kebijakan Privasi (T-16 / TC-UI-1
 
     expect(await screen.findByRole('heading', { name: 'Panduan Pengguna' })).toBeTruthy();
     expect(
-      screen.getByText(/Lupa password\? Hubungi kantor terdekat untuk pemulihan akun\./i),
+      screen.getByText(/Belum punya akun atau lupa password\? Hubungi Administrator\./i),
     ).toBeTruthy();
     expect(screen.getByText('Contoh Pengisian Form Input Panen')).toBeTruthy();
     expect(screen.getByText('Arti Status Laporan Data')).toBeTruthy();

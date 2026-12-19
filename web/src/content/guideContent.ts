@@ -10,11 +10,11 @@ export interface GuideStepGroup {
 export const GUIDE_LOGIN_SECTION = {
   title: '1. Cara Masuk dan Lupa Password',
   points: [
-    'Masuk menggunakan username dan password yang diberikan Administrator (tidak memakai email dan tidak ada pendaftaran mandiri).',
+    'Masuk menggunakan email dan password yang diberikan Administrator (tidak ada pendaftaran mandiri).',
     'Aturan password baru: minimal 8 karakter dan harus memuat huruf dan angka.',
     'Sesi login bertahan panjang hingga 30 hari selama digunakan secara berkala agar pengguna di HP tidak sering diminta masuk ulang.',
     'Jika Administrator memberi password sementara, Anda akan diminta mengganti password tersebut terlebih dahulu sebelum membuka halaman lain.',
-    'Lupa password? Hubungi kantor terdekat untuk pemulihan akun.',
+    'Belum punya akun atau lupa password? Hubungi Administrator.',
   ],
 };
 
