@@ -3,6 +3,10 @@ import { handlers } from './handlers';
 
 // Daftar "METHOD alamat" yang sudah dilayani backend PHP asli, jadi TIDAK dipalsukan MSW
 const ENDPOINT_ASLI = [
+  'POST /api/v1/auth/login',
+  'POST /api/v1/auth/logout',
+  'POST /api/v1/auth/refresh',
+  'GET /api/v1/me',
   'GET /api/v1/commodities',
   'GET /api/v1/production-records',
   'GET /api/v1/production-records/:id',
