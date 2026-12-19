@@ -37,12 +37,15 @@ function idWilayah($idKabupaten) {
 const AKUN_SIMULASI = [
     'petani'   => 'u-petani-sleman-1',
     'penyuluh' => 'u-penyuluh-sleman',
+    'pemda'    => 'u-pemda-1',
     'admin'    => 'u-admin-1',
 ];
 
 // Mengubah data pengguna dari database menjadi format yang dipakai frontend
 function formatPengguna(array $u): array {
-    $wilayah = idWilayah($u['id_kabupaten']);
+    // Admin dan pemda bekerja untuk seluruh DIY, jadi tidak terikat satu wilayah
+    $seluruhDiy = in_array($u['peran'], ['admin', 'pemda'], true);
+    $wilayah    = $seluruhDiy ? null : idWilayah($u['id_kabupaten']);
     return [
         'id'                   => (string) $u['id_pengguna'],
         'username'             => $u['email'],
@@ -83,7 +86,7 @@ function syaratAkses(array $u): array {
     if ($u['peran'] === 'penyuluh') {
         return ['l.id_kabupaten = ?', [$u['id_kabupaten']]];    // hanya kabupaten tugasnya
     }
-    return ['1 = 1', []];                                        // admin melihat semua
+    return ['1 = 1', []];                                        // admin dan pemda melihat semua
 }
 
 // Memeriksa isian data panen; berhenti dengan 400 kalau ada yang salah
@@ -116,8 +119,9 @@ function cekAlasan(array $body): string {
 
 // Mengambil satu baris panen yang boleh diubah/dihapus oleh penyuluh atau admin
 function ambilPanenUntukDiubah(PDO $pdo, array $u, int $idPanen, string $aksi): array {
-    if ($u['peran'] === 'petani') {
-        gagal("Petani tidak dapat $aksi catatan panen.", 'FORBIDDEN', 403);
+    // Hanya penyuluh dan admin yang boleh mengoreksi; petani dan pemda ditolak
+    if (!in_array($u['peran'], ['penyuluh', 'admin'], true)) {
+        gagal("Anda tidak dapat $aksi catatan panen.", 'FORBIDDEN', 403);
     }
     [$syarat, $params] = syaratAkses($u);
     $stmt = $pdo->prepare("SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg, p.id_komoditas, p.id_lahan
