@@ -94,6 +94,26 @@ function wajibPeran(array $u, array $peranBoleh): void {
     }
 }
 
+// Batas nilai sensor, sama dengan ambang di frontend: [aman_min, aman_max, perhatian_min, perhatian_max]
+const AMBANG_SENSOR = [
+    'soil_moisture' => [30, 70, 20, 85],
+    'soil_ph'       => [5.5, 7.5, 5.0, 8.0],
+    'temperature'   => [20, 32, 18, 36],
+    'air_humidity'  => [50, 90, 40, 95],
+];
+
+// Menilai satu angka sensor: aman, perhatian, atau risiko_tinggi
+function statusNilai(string $variabel, float $nilai): string {
+    [$amanMin, $amanMax, $perhatianMin, $perhatianMax] = AMBANG_SENSOR[$variabel];
+    if ($nilai >= $amanMin && $nilai <= $amanMax) {
+        return 'aman';
+    }
+    if ($nilai >= $perhatianMin && $nilai <= $perhatianMax) {
+        return 'perhatian';
+    }
+    return 'risiko_tinggi';
+}
+
 // Batas data panen yang boleh dilihat sesuai peran (kontrol akses berbasis peran)
 function syaratAkses(array $u): array {
     if ($u['peran'] === 'petani') {
@@ -750,6 +770,130 @@ try {
         ], $stmt->fetchAll());
 
         kirim($data);
+    }
+
+    // GET /api/v1/sensors → daftar titik sensor beserta pembacaan terakhirnya
+    if ($method === 'GET' && $path === '/sensors') {
+        wajibLogin($pdo);
+
+        $where  = '';
+        $params = [];
+        if (!empty($_GET['region_id'])) {
+            $idKab = array_search($_GET['region_id'], PETA_WILAYAH, true);
+            if ($idKab === false) {
+                kirim([]);
+            }
+            $where    = ' WHERE l.id_kabupaten = ?';
+            $params[] = $idKab;
+        }
+
+        // Subquery mengambil pembacaan paling baru milik setiap sensor
+        $stmt = $pdo->prepare('SELECT s.id_sensor, s.kode_sensor, s.status, l.nama_lahan, l.latitude, l.longitude,
+                                      kab.id_kabupaten, kab.nama_kabupaten,
+                                      b.waktu_baca, b.kelembapan_tanah, b.ph_tanah, b.suhu, b.kelembapan_udara
+                               FROM sensor s
+                               JOIN lahan l       ON s.id_lahan = l.id_lahan
+                               JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
+                               LEFT JOIN pembacaan_sensor b
+                                      ON b.id_pembacaan = (SELECT b2.id_pembacaan FROM pembacaan_sensor b2
+                                                           WHERE b2.id_sensor = s.id_sensor
+                                                           ORDER BY b2.waktu_baca DESC, b2.id_pembacaan DESC LIMIT 1)'
+                               . $where . ' ORDER BY kab.nama_kabupaten, s.kode_sensor');
+        $stmt->execute($params);
+
+        $data = array_map(function ($r) {
+            $latest = null;
+            $titik  = 'offline';
+            $waktu  = null;
+
+            // Sensor dianggap aktif kalau statusnya Aktif dan sudah punya pembacaan
+            if ($r['status'] === 'Aktif' && $r['waktu_baca'] !== null) {
+                $nilai = [
+                    'soil_moisture' => (float) $r['kelembapan_tanah'],
+                    'soil_ph'       => (float) $r['ph_tanah'],
+                    'temperature'   => (float) $r['suhu'],
+                    'air_humidity'  => (float) $r['kelembapan_udara'],
+                ];
+                $statusPerVariabel = [];
+                foreach ($nilai as $variabel => $angka) {
+                    $statusPerVariabel[$variabel] = statusNilai($variabel, $angka);
+                }
+                $latest = $nilai + ['variable_status' => $statusPerVariabel];
+
+                // Status titik = status variabel yang paling buruk
+                $titik = in_array('risiko_tinggi', $statusPerVariabel, true) ? 'risiko_tinggi'
+                       : (in_array('perhatian', $statusPerVariabel, true) ? 'perhatian' : 'aman');
+                $waktu = date('c', strtotime($r['waktu_baca']));
+            }
+
+            return [
+                'id'                        => (string) $r['id_sensor'],
+                'code'                      => $r['kode_sensor'],
+                'label'                     => $r['nama_lahan'] . ' (' . $r['kode_sensor'] . ')',
+                'region_id'                 => idWilayah($r['id_kabupaten']),
+                'region_code'               => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
+                'region_name'               => $r['nama_kabupaten'],
+                'lat'                       => (float) $r['latitude'],
+                'lng'                       => (float) $r['longitude'],
+                'status'                    => $titik,
+                'is_offline'                => $titik === 'offline',
+                'is_simulated'              => false,
+                'expected_interval_seconds' => 21600,             // data contoh dibaca sekitar tiap 6 jam
+                'latest'                    => $latest,
+                'measured_at'               => $waktu,
+                'data_at'                   => $waktu,
+            ];
+        }, $stmt->fetchAll());
+
+        kirim($data);
+    }
+
+    // GET /api/v1/sensors/{kode}/readings → riwayat pembacaan satu sensor untuk grafik
+    if ($method === 'GET' && preg_match('#^/sensors/([A-Za-z0-9-]+)/readings$#', $path, $cocok)) {
+        wajibLogin($pdo);
+
+        $stmt = $pdo->prepare('SELECT s.id_sensor, s.kode_sensor, l.nama_lahan
+                               FROM sensor s JOIN lahan l ON s.id_lahan = l.id_lahan
+                               WHERE s.kode_sensor = ?');
+        $stmt->execute([$cocok[1]]);
+        $sensor = $stmt->fetch();
+        if (!$sensor) {
+            gagal('Titik sensor tidak ditemukan.', 'NOT_FOUND', 404);
+        }
+
+        // Rentang waktu dari frontend (format ISO), diubah ke format MySQL
+        $dari   = date('Y-m-d H:i:s', strtotime($_GET['from'] ?? '-1 day'));
+        $sampai = date('Y-m-d H:i:s', strtotime($_GET['to'] ?? 'now'));
+
+        // Interval: raw = setiap pembacaan, 1h = rata-rata per jam, 1d = rata-rata per hari
+        $interval  = in_array($_GET['interval'] ?? '', ['raw', '1h', '1d'], true) ? $_GET['interval'] : '1h';
+        $kelompok  = [
+            'raw' => 'waktu_baca',
+            '1h'  => "DATE_FORMAT(waktu_baca, '%Y-%m-%d %H:00:00')",
+            '1d'  => "DATE_FORMAT(waktu_baca, '%Y-%m-%d 00:00:00')",
+        ][$interval];
+
+        $stmt = $pdo->prepare("SELECT $kelompok AS waktu,
+                                      AVG(kelembapan_tanah) AS tanah, AVG(ph_tanah) AS ph,
+                                      AVG(suhu) AS suhu, AVG(kelembapan_udara) AS udara
+                               FROM pembacaan_sensor
+                               WHERE id_sensor = ? AND waktu_baca BETWEEN ? AND ?
+                               GROUP BY waktu ORDER BY waktu");
+        $stmt->execute([$sensor['id_sensor'], $dari, $sampai]);
+
+        $titik = array_map(fn($r) => [
+            't'             => date('c', strtotime($r['waktu'])),
+            'soil_moisture' => round((float) $r['tanah'], 2),
+            'soil_ph'       => round((float) $r['ph'], 2),
+            'temperature'   => round((float) $r['suhu'], 2),
+            'air_humidity'  => round((float) $r['udara'], 2),
+        ], $stmt->fetchAll());
+
+        kirim([
+            'sensor'   => ['code' => $sensor['kode_sensor'], 'label' => $sensor['nama_lahan'] . ' (' . $sensor['kode_sensor'] . ')'],
+            'interval' => $interval,
+            'points'   => $titik,
+        ]);
     }
 
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
