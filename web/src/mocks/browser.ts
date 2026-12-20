@@ -14,6 +14,8 @@ const ENDPOINT_ASLI = [
   'POST /api/v1/production-records',
   'PATCH /api/v1/production-records/:id',
   'DELETE /api/v1/production-records/:id',
+  'GET /api/v1/admin/users',
+  'POST /api/v1/admin/users',
 ];
 
 const mockHandlers = handlers.filter((h) => {
