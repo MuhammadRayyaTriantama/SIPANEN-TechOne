@@ -17,6 +17,7 @@ const ENDPOINT_ASLI = [
   'GET /api/v1/admin/users',
   'POST /api/v1/admin/users',
   'GET /api/v1/alerts',
+  'GET /api/v1/harvest/predictions',
 ];
 
 const mockHandlers = handlers.filter((h) => {
