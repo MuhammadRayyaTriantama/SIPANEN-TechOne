@@ -28,6 +28,15 @@ const PETA_WILAYAH = [
     5 => 'reg-kota-yk',
 ];
 
+// Kode wilayah yang dipakai frontend untuk setiap id kabupaten
+const KODE_WILAYAH = [
+    1 => 'SLEMAN',
+    2 => 'BANTUL',
+    3 => 'KULON_PROGO',
+    4 => 'GUNUNGKIDUL',
+    5 => 'KOTA_YK',
+];
+
 // Mengubah id kabupaten di database menjadi id wilayah yang dipakai frontend
 function idWilayah($idKabupaten) {
     return PETA_WILAYAH[(int) $idKabupaten] ?? 'reg-lain-' . $idKabupaten;
@@ -530,6 +539,72 @@ try {
         $stmt->execute([$nama, $email, password_hash($password, PASSWORD_DEFAULT), $peran, $idKab]);
 
         kirim(['id' => (string) $pdo->lastInsertId()], 201);
+    }
+
+    // GET /api/v1/alerts → peringatan dini dari tabel peringatan_dini (semua pengguna yang login)
+    if ($method === 'GET' && $path === '/alerts') {
+        wajibLogin($pdo);
+
+        $page     = max(1, (int) ($_GET['page'] ?? 1));
+        $pageSize = min(100, max(1, (int) ($_GET['page_size'] ?? 20)));
+        $offset   = ($page - 1) * $pageSize;
+        $meta     = ['data_simulasi' => false, 'page' => $page, 'page_size' => $pageSize];
+
+        // Database belum mencatat kapan peringatan selesai, jadi semua peringatan berstatus aktif
+        if (($_GET['status'] ?? '') === 'selesai') {
+            kirim([], 200, $meta + ['total' => 0]);
+        }
+
+        $where  = '';
+        $params = [];
+        if (!empty($_GET['region_id'])) {
+            $idKab = array_search($_GET['region_id'], PETA_WILAYAH, true);
+            if ($idKab === false) {
+                kirim([], 200, $meta + ['total' => 0]);   // wilayah tanpa data di database
+            }
+            $where    = ' WHERE l.id_kabupaten = ?';
+            $params[] = $idKab;
+        }
+
+        $dari = ' FROM peringatan_dini pd
+                  JOIN prediksi_panen pp ON pd.id_prediksi = pp.id_prediksi
+                  JOIN lahan l           ON pp.id_lahan = l.id_lahan
+                  JOIN kabupaten kab     ON l.id_kabupaten = kab.id_kabupaten
+                  JOIN komoditas k       ON pp.id_komoditas = k.id_komoditas';
+
+        $stmt = $pdo->prepare('SELECT COUNT(*)' . $dari . $where);
+        $stmt->execute($params);
+        $total = (int) $stmt->fetchColumn();
+
+        $stmt = $pdo->prepare('SELECT pd.id_peringatan, pd.waktu_peringatan, pd.pesan,
+                                      pp.tingkat_risiko, pp.estimasi_hasil_kg,
+                                      kab.id_kabupaten, kab.nama_kabupaten,
+                                      k.id_komoditas, k.nama_komoditas' . $dari . $where .
+                              " ORDER BY pd.waktu_peringatan DESC LIMIT $pageSize OFFSET $offset");
+        $stmt->execute($params);
+
+        $data = array_map(function ($r) {
+            $waktu = date('c', strtotime($r['waktu_peringatan']));   // format ISO, contoh 2026-11-26T08:00:00+07:00
+            return [
+                'id'             => (string) $r['id_peringatan'],
+                'type'           => 'prediksi_panen',
+                'severity'       => $r['tingkat_risiko'] === 'Tinggi' ? 'risiko_tinggi' : 'perhatian',
+                'region_id'      => idWilayah($r['id_kabupaten']),
+                'region_code'    => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
+                'region_name'    => $r['nama_kabupaten'],
+                'sensor_code'    => null,
+                'commodity_id'   => (string) $r['id_komoditas'],
+                'commodity_name' => $r['nama_komoditas'],
+                'variable'       => null,
+                'value'          => (float) $r['estimasi_hasil_kg'],
+                'message'        => $r['pesan'],
+                'opened_at'      => $waktu,
+                'resolved_at'    => null,
+                'data_at'        => $waktu,
+            ];
+        }, $stmt->fetchAll());
+
+        kirim($data, 200, $meta + ['total' => $total]);
     }
 
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
