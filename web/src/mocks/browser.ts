@@ -20,6 +20,8 @@ const ENDPOINT_ASLI = [
   'GET /api/v1/harvest/predictions',
   'GET /api/v1/prices/estimates',
   'GET /api/v1/prices/series',
+  'GET /api/v1/sensors',
+  'GET /api/v1/sensors/:code/readings',
 ];
 
 const mockHandlers = handlers.filter((h) => {
