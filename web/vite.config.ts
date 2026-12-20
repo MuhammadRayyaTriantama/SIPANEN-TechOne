@@ -6,8 +6,7 @@ import { defineConfig, loadEnv } from 'vite';
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   // Proxy /api hanya dipakai saat pengembangan lokal; tidak ada host/port di kode aplikasi
-  const apiProxyTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:3000';
-
+  const apiProxyTarget = env.VITE_API_PROXY_TARGET || 'http://127.0.0.1/SIPANEN-TechOne';
   return {
     plugins: [react()],
     server: {
