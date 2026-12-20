@@ -665,6 +665,93 @@ try {
         kirim($data);
     }
 
+    // GET /api/v1/prices/estimates → estimasi harga terbaru per komoditas di satu wilayah
+    if ($method === 'GET' && $path === '/prices/estimates') {
+        wajibLogin($pdo);
+
+        $idKab = array_search($_GET['region_id'] ?? '', PETA_WILAYAH, true);
+        if ($idKab === false) {
+            kirim([]);                                    // wilayah tanpa data di database
+        }
+
+        // Subquery: ambil estimasi paling baru per komoditas, lalu harga pasar terakhirnya
+        $stmt = $pdo->prepare('SELECT e.id_estimasi, e.tanggal_estimasi, e.harga_estimasi, e.arah_perubahan,
+                                      k.id_komoditas, k.nama_komoditas, kab.id_kabupaten, kab.nama_kabupaten,
+                                      (SELECT h.harga_per_kg FROM harga_komoditas h
+                                       WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten
+                                       ORDER BY h.tanggal DESC LIMIT 1) AS harga_terakhir,
+                                      (SELECT MAX(h.tanggal) FROM harga_komoditas h
+                                       WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten) AS tanggal_harga
+                               FROM estimasi_harga e
+                               JOIN komoditas k   ON e.id_komoditas = k.id_komoditas
+                               JOIN kabupaten kab ON e.id_kabupaten = kab.id_kabupaten
+                               WHERE e.id_kabupaten = ?
+                                 AND e.tanggal_estimasi = (SELECT MAX(e2.tanggal_estimasi) FROM estimasi_harga e2
+                                                           WHERE e2.id_komoditas = e.id_komoditas
+                                                             AND e2.id_kabupaten = e.id_kabupaten)
+                               ORDER BY k.nama_komoditas');
+        $stmt->execute([$idKab]);
+
+        $data = array_map(function ($r) {
+            $sekarang = $r['harga_terakhir'] !== null ? (float) $r['harga_terakhir'] : null;
+            $estimasi = (float) $r['harga_estimasi'];
+
+            // Persentase perubahan dan jarak minggu hanya bisa dihitung kalau ada harga pasar
+            $persen = $sekarang ? round(($estimasi - $sekarang) / $sekarang * 100, 1) : null;
+            $minggu = $r['tanggal_harga']
+                ? max(1, (int) round((strtotime($r['tanggal_estimasi']) - strtotime($r['tanggal_harga'])) / 604800))
+                : 4;
+
+            return [
+                'id'              => (string) $r['id_estimasi'],
+                'region_id'       => idWilayah($r['id_kabupaten']),
+                'region_name'     => $r['nama_kabupaten'],
+                'commodity_id'    => (string) $r['id_komoditas'],
+                'commodity_code'  => 'KOM-' . $r['id_komoditas'],
+                'commodity_name'  => $r['nama_komoditas'],
+                'horizon_weeks'   => $minggu,
+                'current_price'   => $sekarang,
+                'estimated_price' => $estimasi,
+                'change_pct'      => $persen,
+                'direction'       => strtolower($r['arah_perubahan']),   // Naik → naik
+                'range_low'       => null,
+                'range_high'      => null,
+                'method'          => 'data_estimasi_sipanen',
+                'review_status'   => 'normal',
+                'display_note'    => $sekarang ? null : 'Belum ada data harga pasar untuk komoditas ini.',
+                'last_good_at'    => null,
+                'data_at'         => date('c'),
+            ];
+        }, $stmt->fetchAll());
+
+        kirim($data);
+    }
+
+    // GET /api/v1/prices/series → riwayat harga pasar satu komoditas di satu wilayah (untuk grafik)
+    if ($method === 'GET' && $path === '/prices/series') {
+        wajibLogin($pdo);
+
+        $idKab = array_search($_GET['region_id'] ?? '', PETA_WILAYAH, true);
+        if ($idKab === false) {
+            kirim([]);
+        }
+        $minggu = min(104, max(1, (int) ($_GET['weeks'] ?? 52)));
+        $mulai  = date('Y-m-d', strtotime("-$minggu weeks"));
+
+        $stmt = $pdo->prepare('SELECT tanggal, harga_per_kg FROM harga_komoditas
+                               WHERE id_kabupaten = ? AND id_komoditas = ? AND tanggal >= ?
+                               ORDER BY tanggal');
+        $stmt->execute([$idKab, (int) ($_GET['commodity_id'] ?? 0), $mulai]);
+
+        $data = array_map(fn($r) => [
+            'week_start'   => $r['tanggal'],
+            'price_per_kg' => (float) $r['harga_per_kg'],
+            'data_at'      => $r['tanggal'] . 'T00:00:00+07:00',
+        ], $stmt->fetchAll());
+
+        kirim($data);
+    }
+
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
 
 } catch (Throwable $e) {
