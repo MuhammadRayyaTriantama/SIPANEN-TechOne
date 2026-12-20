@@ -607,6 +607,64 @@ try {
         kirim($data, 200, $meta + ['total' => $total]);
     }
 
+    // GET /api/v1/harvest/predictions → prediksi panen per wilayah, komoditas, dan bulan
+    if ($method === 'GET' && $path === '/harvest/predictions') {
+        wajibLogin($pdo);
+
+        $syarat = [];
+        $params = [];
+        if (!empty($_GET['region_id'])) {
+            $idKab = array_search($_GET['region_id'], PETA_WILAYAH, true);
+            if ($idKab === false) {
+                kirim([]);                                // wilayah tanpa data di database
+            }
+            $syarat[] = 'l.id_kabupaten = ?';
+            $params[] = $idKab;
+        }
+        if (!empty($_GET['commodity_id'])) {
+            $syarat[] = 'pp.id_komoditas = ?';
+            $params[] = (int) $_GET['commodity_id'];
+        }
+        $where = $syarat ? ' WHERE ' . implode(' AND ', $syarat) : '';
+
+        // Prediksi per lahan dijumlahkan menjadi prediksi per wilayah;
+        // tingkat risiko diambil yang paling tinggi (Tinggi = 3, Sedang = 2, Rendah = 1)
+        $stmt = $pdo->prepare("SELECT kab.id_kabupaten, kab.nama_kabupaten,
+                                      k.id_komoditas, k.nama_komoditas,
+                                      DATE_FORMAT(pp.tanggal_prediksi, '%Y-%m-01') AS bulan,
+                                      SUM(pp.estimasi_hasil_kg) AS total_kg,
+                                      MAX(CASE pp.tingkat_risiko WHEN 'Tinggi' THEN 3
+                                                                 WHEN 'Sedang' THEN 2 ELSE 1 END) AS risiko
+                               FROM prediksi_panen pp
+                               JOIN lahan l       ON pp.id_lahan = l.id_lahan
+                               JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
+                               JOIN komoditas k   ON pp.id_komoditas = k.id_komoditas" . $where . "
+                               GROUP BY kab.id_kabupaten, kab.nama_kabupaten, k.id_komoditas, k.nama_komoditas, bulan
+                               ORDER BY k.nama_komoditas, bulan");
+        $stmt->execute($params);
+
+        $namaRisiko = [3 => 'Tinggi', 2 => 'Sedang', 1 => 'Rendah'];
+        $data = array_map(fn($r) => [
+            'id'             => 'pred-' . $r['id_kabupaten'] . '-' . $r['id_komoditas'] . '-' . substr($r['bulan'], 0, 7),
+            'region_id'      => idWilayah($r['id_kabupaten']),
+            'region_name'    => $r['nama_kabupaten'],
+            'commodity_id'   => (string) $r['id_komoditas'],
+            'commodity_code' => 'KOM-' . $r['id_komoditas'],
+            'commodity_name' => $r['nama_komoditas'],
+            'target_month'   => $r['bulan'],
+            'predicted_kg'   => (float) $r['total_kg'],
+            'range_low_kg'   => null,
+            'range_high_kg'  => null,
+            'method'         => 'data_prediksi_sipanen',
+            'review_status'  => 'normal',
+            'display_note'   => 'Tingkat risiko gagal panen: ' . $namaRisiko[(int) $r['risiko']],
+            'last_good_at'   => null,
+            'data_at'        => date('c'),
+        ], $stmt->fetchAll());
+
+        kirim($data);
+    }
+
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
 
 } catch (Throwable $e) {
