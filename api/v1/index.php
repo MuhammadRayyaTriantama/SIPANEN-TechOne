@@ -78,6 +78,13 @@ function wajibLogin(PDO $pdo): array {
     return $u;
 }
 
+// Menghentikan permintaan dengan 403 kalau peran pengguna tidak termasuk yang diizinkan
+function wajibPeran(array $u, array $peranBoleh): void {
+    if (!in_array($u['peran'], $peranBoleh, true)) {
+        gagal('Anda tidak punya izin untuk tindakan ini.', 'FORBIDDEN', 403);
+    }
+}
+
 // Batas data panen yang boleh dilihat sesuai peran (kontrol akses berbasis peran)
 function syaratAkses(array $u): array {
     if ($u['peran'] === 'petani') {
@@ -188,6 +195,11 @@ try {
         $body     = bacaJson();
         $email    = strtolower(trim($body['username'] ?? ''));
         $password = $body['password'] ?? '';
+
+        // Username tanpa @ (contoh: budi.petani) dianggap email @sipanen.id
+        if ($email !== '' && !str_contains($email, '@')) {
+            $email .= '@sipanen.id';
+        }
 
         $stmt = $pdo->prepare('SELECT id_pengguna, nama, email, password_hash, peran, id_kabupaten
                                FROM pengguna WHERE email = ?');
@@ -416,6 +428,108 @@ try {
         ], $stmt->fetchAll());
 
         kirim($data);
+    }
+
+    // GET /api/v1/admin/users → daftar akun untuk halaman Kelola Pengguna (khusus admin)
+    if ($method === 'GET' && $path === '/admin/users') {
+        $u = wajibLogin($pdo);
+        wajibPeran($u, ['admin']);
+
+        $page     = max(1, (int) ($_GET['page'] ?? 1));
+        $pageSize = min(100, max(1, (int) ($_GET['page_size'] ?? 20)));
+        $offset   = ($page - 1) * $pageSize;
+
+        $where  = '';
+        $params = [];
+        if (!empty($_GET['role'])) {
+            $where    = ' WHERE u.peran = ?';
+            $params[] = (string) $_GET['role'];
+        }
+        // Database belum punya kolom status aktif, jadi semua akun dianggap aktif
+        if (($_GET['is_active'] ?? '') === 'false') {
+            kirim([], 200, ['data_simulasi' => false, 'page' => $page, 'page_size' => $pageSize, 'total' => 0]);
+        }
+
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM pengguna u' . $where);
+        $stmt->execute($params);
+        $total = (int) $stmt->fetchColumn();
+
+        $stmt = $pdo->prepare('SELECT u.id_pengguna, u.nama, u.email, u.peran, u.id_kabupaten, k.nama_kabupaten
+                               FROM pengguna u
+                               JOIN kabupaten k ON u.id_kabupaten = k.id_kabupaten' . $where .
+                              " ORDER BY u.id_pengguna LIMIT $pageSize OFFSET $offset");
+        $stmt->execute($params);
+
+        $data = array_map(function ($r) {
+            $seluruhDiy = in_array($r['peran'], ['admin', 'pemda'], true);
+            $wilayah    = $seluruhDiy ? null : idWilayah($r['id_kabupaten']);
+            return [
+                'id'                  => (string) $r['id_pengguna'],
+                'username'            => $r['email'],
+                'full_name'           => $r['nama'],
+                'role'                => $r['peran'],
+                'region_id'           => $wilayah,
+                'region_name'         => $seluruhDiy ? null : $r['nama_kabupaten'],
+                'is_active'           => true,
+                'assigned_region_ids' => $r['peran'] === 'penyuluh' ? [$wilayah] : [],
+                'last_login_at'       => null,
+                'created_at'          => null,
+            ];
+        }, $stmt->fetchAll());
+
+        kirim($data, 200, ['data_simulasi' => false, 'page' => $page, 'page_size' => $pageSize, 'total' => $total]);
+    }
+
+    // POST /api/v1/admin/users → admin membuat akun baru (FR-09), password disimpan sebagai hash
+    if ($method === 'POST' && $path === '/admin/users') {
+        $u = wajibLogin($pdo);
+        wajibPeran($u, ['admin']);
+        $body = bacaJson();
+
+        $username = strtolower(trim((string) ($body['username'] ?? '')));
+        $nama     = trim((string) ($body['full_name'] ?? ''));
+        $peran    = (string) ($body['role'] ?? '');
+        $password = (string) ($body['temp_password'] ?? '');
+
+        // 1. Periksa isian
+        if (!preg_match('/^[a-z0-9_.]{4,32}$/', $username)) {
+            gagal('Username harus 4–32 karakter (huruf kecil, angka, atau garis bawah).', 'VALIDATION_ERROR', 400);
+        }
+        if (mb_strlen($nama) < 2 || mb_strlen($nama) > 100) {
+            gagal('Nama lengkap wajib diisi.', 'VALIDATION_ERROR', 400);
+        }
+        if (!in_array($peran, ['petani', 'penyuluh', 'pemda', 'admin'], true)) {
+            gagal('Peran tidak dikenal.', 'VALIDATION_ERROR', 400);
+        }
+        if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
+            gagal('Password minimal 8 karakter dan harus memuat huruf dan angka', 'VALIDATION_ERROR', 400);
+        }
+
+        // 2. Tentukan kabupaten: dari pilihan wilayah, atau Kota Yogyakarta (kantor DIY) kalau kosong
+        $idKab = 5;
+        if (!empty($body['region_id'])) {
+            $idKab = array_search($body['region_id'], PETA_WILAYAH, true);
+            if ($idKab === false) {
+                gagal('Wilayah tidak ditemukan.', 'VALIDATION_ERROR', 400);
+            }
+        } elseif ($peran === 'petani') {
+            gagal('Wilayah asal wajib dipilih untuk peran Petani.', 'VALIDATION_ERROR', 400);
+        }
+
+        // 3. Username menjadi email @sipanen.id dan harus belum dipakai
+        $email = $username . '@sipanen.id';
+        $stmt  = $pdo->prepare('SELECT COUNT(*) FROM pengguna WHERE email = ?');
+        $stmt->execute([$email]);
+        if ($stmt->fetchColumn()) {
+            gagal('Username sudah digunakan.', 'VALIDATION_ERROR', 400);
+        }
+
+        // 4. Simpan, password di-hash dulu (tidak pernah disimpan apa adanya)
+        $stmt = $pdo->prepare('INSERT INTO pengguna (nama, email, password_hash, peran, id_kabupaten)
+                               VALUES (?, ?, ?, ?, ?)');
+        $stmt->execute([$nama, $email, password_hash($password, PASSWORD_DEFAULT), $peran, $idKab]);
+
+        kirim(['id' => (string) $pdo->lastInsertId()], 201);
     }
 
     gagal('Endpoint tidak ditemukan.', 'NOT_FOUND', 404);
