@@ -1,10 +1,3 @@
-# Container WEB SERVER SIPANEN
-# Dibangun dalam 2 tahap (multi-stage build):
-#   Tahap 1 (node)       : mem-build frontend React menjadi file statis (HTML, CSS, JS)
-#   Tahap 2 (php-apache) : web server Apache + PHP 8.2 yang melayani hasil build dan API PHP
-# Build dijalankan dari folder utama proyek:
-#   docker build -f docker/web/Dockerfile -t sipanen-web .
-
 # ---------- Tahap 1: build frontend React ----------
 FROM node:20-alpine AS frontend
 WORKDIR /app

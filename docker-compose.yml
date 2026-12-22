@@ -1,4 +1,25 @@
 services:
+  web:
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    image: sipanen-web
+    container_name: sipanen-web
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_NAME: ${MYSQL_DATABASE}
+      DB_USER: ${MYSQL_USER}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Jakarta
+    ports:
+      - "8080:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - sipanennetwork
+
   db:
     image: mysql:8.0
     container_name: sipanen-db
