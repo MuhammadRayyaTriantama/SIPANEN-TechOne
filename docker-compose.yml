@@ -43,6 +43,24 @@ services:
       timeout: 5s
       retries: 10
 
+  nagios:
+    image: jasonrivers/nagios:latest
+    container_name: sipanen-nagios
+    restart: unless-stopped
+    environment:
+      NAGIOSADMIN_USER: nagiosadmin
+      NAGIOSADMIN_PASS: ${NAGIOS_ADMIN_PASSWORD}
+      TZ: Asia/Jakarta
+    volumes:
+      - ./docker/nagios/sipanen.cfg:/opt/nagios/etc/conf.d/sipanen.cfg:ro
+    ports:
+      - "8081:80"
+    depends_on:
+      - web
+      - db
+    networks:
+      - sipanennetwork
+
 networks:
   sipanennetwork:
     name: sipanennetwork
