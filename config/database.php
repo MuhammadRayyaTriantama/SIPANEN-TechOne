@@ -17,7 +17,16 @@ function env($kunci) {
 
 $dsn = 'mysql:host=' . env('DB_HOST') . ';dbname=' . env('DB_NAME') . ';charset=utf8mb4';
 
-$pdo = new PDO($dsn, env('DB_USER'), env('DB_PASSWORD'), [
-    PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION, 
-    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,       
-]);
+try {
+    $pdo = new PDO($dsn, env('DB_USER'), env('DB_PASSWORD'), [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+} catch (PDOException $e) {
+    // detail error hanya dicatat di log server, tidak ditampilkan ke pengguna
+    error_log($e->getMessage());
+    http_response_code(500);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['error' => 'Database tidak dapat dihubungi.', 'code' => 'DB_UNAVAILABLE'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
