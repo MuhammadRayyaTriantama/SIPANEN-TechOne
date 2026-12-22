@@ -1,0 +1,32 @@
+services:
+  db:
+    image: mysql:8.0
+    container_name: sipanen-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Jakarta
+    volumes:
+      - sipanen_db_data:/var/lib/mysql
+      - ./docs/erd/01_skema.sql:/docker-entrypoint-initdb.d/01_skema.sql:ro
+      - ./docs/erd/02_data.sql:/docker-entrypoint-initdb.d/02_data.sql:ro
+    # port 3306 tidak dibuka ke host, hanya diakses dari network internal
+    networks:
+      - sipanennetwork
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  sipanennetwork:
+    name: sipanennetwork
+    driver: bridge
+
+volumes:
+  sipanen_db_data:
+    name: sipanen_db_data
