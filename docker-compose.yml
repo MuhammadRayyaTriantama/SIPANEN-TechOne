@@ -14,11 +14,16 @@ services:
       TZ: Asia/Jakarta
     ports:
       - "8080:80"
+    dns:
+      - 172.28.0.53
     depends_on:
       db:
         condition: service_healthy
+      dns:
+        condition: service_started
     networks:
-      - sipanennetwork
+      sipanennetwork:
+        ipv4_address: 172.28.0.10
 
   db:
     image: mysql:8.0
@@ -36,7 +41,8 @@ services:
       - ./docs/erd/02_data.sql:/docker-entrypoint-initdb.d/02_data.sql:ro
     # port 3306 tidak dibuka ke host, hanya diakses dari network internal
     networks:
-      - sipanennetwork
+      sipanennetwork:
+        ipv4_address: 172.28.0.20
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 10s
@@ -51,20 +57,38 @@ services:
       NAGIOSADMIN_USER: nagiosadmin
       NAGIOSADMIN_PASS: ${NAGIOS_ADMIN_PASSWORD}
       TZ: Asia/Jakarta
+      NAGIOS_TIMEZONE: Asia/Jakarta
     volumes:
       - ./docker/nagios/sipanen.cfg:/opt/nagios/etc/conf.d/sipanen.cfg:ro
     ports:
       - "8081:80"
+    dns:
+      - 172.28.0.53
     depends_on:
       - web
       - db
+      - dns
     networks:
-      - sipanennetwork
+      sipanennetwork:
+        ipv4_address: 172.28.0.30
+
+  dns:
+    build:
+      context: ./docker/dns
+    image: sipanen-dns
+    container_name: sipanen-dns
+    restart: unless-stopped
+    networks:
+      sipanennetwork:
+        ipv4_address: 172.28.0.53
 
 networks:
   sipanennetwork:
     name: sipanennetwork
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   sipanen_db_data:
