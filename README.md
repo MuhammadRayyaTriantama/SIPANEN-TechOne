@@ -98,6 +98,55 @@ Semua akun memakai password `sipanen123`. Username boleh ditulis lengkap (`budi.
 
 Akun baru dibuat oleh Admin melalui menu **Admin → Pengguna**. Tidak ada pendaftaran mandiri.
 
+## Menjalankan dengan Docker
+
+Sistem dapat dijalankan sebagai tiga container yang terhubung dalam satu network Docker.
+
+| Container | Fungsi | Image | Port (host → container) |
+| --- | --- | --- | --- |
+| `sipanen-web` | Web server Apache + PHP 8.2, melayani frontend React dan REST API | dibangun dari `docker/web/Dockerfile` | `8080 → 80` |
+| `sipanen-db` | Database server MySQL 8.0 | `mysql:8.0` | tidak dibuka ke host |
+| `sipanen-nagios` | Monitoring web (PING, HTTP) dan database (PING, port 3306) | `jasonrivers/nagios` | `8081 → 80` |
+
+- Network: `sipanennetwork` (bridge). Container saling memanggil dengan nama service (`web`, `db`), bukan IP.
+- Volume: `sipanen_db_data` menyimpan data MySQL agar tidak hilang saat container dihapus.
+- Kredensial dibaca dari file `.env` yang tidak disimpan di repository.
+
+### File Docker
+
+| File | Isi |
+| --- | --- |
+| `docker-compose.yml` | Definisi container, network, dan volume |
+| `docker/web/Dockerfile` | Build frontend (Node 20) lalu web server Apache + PHP 8.2 |
+| `docker/web/apache.conf` | Virtual host Apache |
+| `docker/nagios/sipanen.cfg` | Host dan service yang dipantau Nagios |
+| `.dockerignore` | File yang tidak ikut ke image (misalnya `.env` dan `node_modules`) |
+| `.env.example` | Contoh isi `.env` tanpa password |
+
+### Langkah menjalankan
+
+Butuh Docker Desktop yang sudah menyala.
+
+1. Clone repository lalu masuk ke folder proyek: `git clone https://github.com/MuhammadRayyaTriantama/SIPANEN-TechOne.git` lalu `cd SIPANEN-TechOne`.
+2. Salin `.env.example` menjadi `.env` dengan `cp .env.example .env`, lalu isi `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, dan `NAGIOS_ADMIN_PASSWORD`.
+3. Build dan jalankan semua container: `docker compose up -d --build`. Saat pertama kali dijalankan, database dibuat otomatis dari `docs/erd/01_skema.sql` dan `docs/erd/02_data.sql`.
+4. Cek dengan `docker ps` sampai `sipanen-db` berstatus `healthy`.
+5. Buka di browser:
+   - Aplikasi SIPANEN: http://localhost:8080 (akun demo ada di bagian **Akun demo**)
+   - Nagios: http://localhost:8081 (username `nagiosadmin`, password sesuai `NAGIOS_ADMIN_PASSWORD`)
+
+### Perintah lain
+
+| Perintah | Fungsi |
+| --- | --- |
+| `docker compose logs web` | Melihat log container web (ganti `web` dengan `db` atau `nagios`) |
+| `docker compose stop` | Menghentikan semua container |
+| `docker compose start` | Menyalakan lagi container yang dihentikan |
+| `docker compose down` | Menghapus container dan network, data database tetap ada |
+| `docker compose down -v` | Menghapus container beserta volume, data database ikut terhapus |
+
+Di Git Bash Windows, perintah `docker exec` yang berisi alamat diawali `/` perlu diberi `MSYS_NO_PATHCONV=1` di depannya, misalnya `MSYS_NO_PATHCONV=1 docker exec sipanen-nagios /opt/nagios/bin/nagios -v /opt/nagios/etc/nagios.cfg`.
+
 ## Fitur yang Memakai Data Asli
 
 | Fitur | Halaman | Tabel |
