@@ -4,8 +4,9 @@ import { App } from './App';
 import './styles/index.css';
 
 async function enableMocking(): Promise<void> {
-  // MSW hanya aktif pada mode pengembangan bila VITE_ENABLE_MOCKS=true
-  if (!import.meta.env.DEV || import.meta.env.VITE_ENABLE_MOCKS !== 'true') {
+  // MSW aktif bila VITE_ENABLE_MOCKS=true, baik saat pengembangan maupun hasil build di Docker.
+  // Endpoint yang sudah dibuat di backend PHP tidak dipalsukan (lihat ENDPOINT_ASLI di mocks/browser.ts).
+  if (import.meta.env.VITE_ENABLE_MOCKS !== 'true') {
     return;
   }
 
