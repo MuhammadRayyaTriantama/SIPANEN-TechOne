@@ -213,6 +213,342 @@ function formatPanen(array $r): array {
     ];
 }
 
+// Query dasar peringatan dini beserta prediksi, lahan, wilayah, dan komoditasnya
+const SQL_PERINGATAN_DARI = ' FROM peringatan_dini pd
+                              JOIN prediksi_panen pp ON pd.id_prediksi = pp.id_prediksi
+                              JOIN lahan l           ON pp.id_lahan = l.id_lahan
+                              JOIN kabupaten kab     ON l.id_kabupaten = kab.id_kabupaten
+                              JOIN komoditas k       ON pp.id_komoditas = k.id_komoditas';
+
+const SQL_PERINGATAN_KOLOM = 'SELECT pd.id_peringatan, pd.waktu_peringatan, pd.pesan,
+                                     pp.tingkat_risiko, pp.estimasi_hasil_kg,
+                                     kab.id_kabupaten, kab.nama_kabupaten,
+                                     k.id_komoditas, k.nama_komoditas';
+
+// Mengubah satu baris peringatan dini menjadi format yang dipakai frontend
+function formatPeringatan(array $r): array {
+    $waktu = date('c', strtotime($r['waktu_peringatan']));   // format ISO, contoh 2026-11-26T08:00:00+07:00
+    return [
+        'id'             => (string) $r['id_peringatan'],
+        'type'           => 'prediksi_panen',
+        'severity'       => $r['tingkat_risiko'] === 'Tinggi' ? 'risiko_tinggi' : 'perhatian',
+        'region_id'      => idWilayah($r['id_kabupaten']),
+        'region_code'    => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
+        'region_name'    => $r['nama_kabupaten'],
+        'sensor_code'    => null,
+        'commodity_id'   => (string) $r['id_komoditas'],
+        'commodity_name' => $r['nama_komoditas'],
+        'variable'       => null,
+        'value'          => (float) $r['estimasi_hasil_kg'],
+        'message'        => $r['pesan'],
+        'opened_at'      => $waktu,
+        'resolved_at'    => null,
+        'data_at'        => $waktu,
+    ];
+}
+
+// Prediksi panen per lahan dijumlahkan menjadi prediksi per wilayah, komoditas, dan bulan;
+// tingkat risiko diambil yang paling tinggi (Tinggi = 3, Sedang = 2, Rendah = 1)
+function ambilPrediksi(PDO $pdo, array $syarat, array $params): array {
+    $where = $syarat ? ' WHERE ' . implode(' AND ', $syarat) : '';
+    $stmt = $pdo->prepare("SELECT kab.id_kabupaten, kab.nama_kabupaten,
+                                  k.id_komoditas, k.nama_komoditas,
+                                  DATE_FORMAT(pp.tanggal_prediksi, '%Y-%m-01') AS bulan,
+                                  SUM(pp.estimasi_hasil_kg) AS total_kg,
+                                  MAX(CASE pp.tingkat_risiko WHEN 'Tinggi' THEN 3
+                                                             WHEN 'Sedang' THEN 2 ELSE 1 END) AS risiko
+                           FROM prediksi_panen pp
+                           JOIN lahan l       ON pp.id_lahan = l.id_lahan
+                           JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
+                           JOIN komoditas k   ON pp.id_komoditas = k.id_komoditas" . $where . "
+                           GROUP BY kab.id_kabupaten, kab.nama_kabupaten, k.id_komoditas, k.nama_komoditas, bulan
+                           ORDER BY k.nama_komoditas, bulan");
+    $stmt->execute($params);
+
+    $namaRisiko = [3 => 'Tinggi', 2 => 'Sedang', 1 => 'Rendah'];
+    return array_map(fn($r) => [
+        'id'             => 'pred-' . $r['id_kabupaten'] . '-' . $r['id_komoditas'] . '-' . substr($r['bulan'], 0, 7),
+        'region_id'      => idWilayah($r['id_kabupaten']),
+        'region_name'    => $r['nama_kabupaten'],
+        'commodity_id'   => (string) $r['id_komoditas'],
+        'commodity_code' => 'KOM-' . $r['id_komoditas'],
+        'commodity_name' => $r['nama_komoditas'],
+        'target_month'   => $r['bulan'],
+        'predicted_kg'   => (float) $r['total_kg'],
+        'range_low_kg'   => null,
+        'range_high_kg'  => null,
+        'method'         => 'data_prediksi_sipanen',
+        'review_status'  => 'normal',
+        'display_note'   => 'Tingkat risiko gagal panen: ' . $namaRisiko[(int) $r['risiko']],
+        'last_good_at'   => null,
+        'data_at'        => date('c'),
+    ], $stmt->fetchAll());
+}
+
+// Estimasi harga terbaru per komoditas di satu wilayah, beserta harga pasar terakhirnya
+function ambilEstimasiHarga(PDO $pdo, int $idKab): array {
+    $stmt = $pdo->prepare('SELECT e.id_estimasi, e.tanggal_estimasi, e.harga_estimasi, e.arah_perubahan,
+                                  k.id_komoditas, k.nama_komoditas, kab.id_kabupaten, kab.nama_kabupaten,
+                                  (SELECT h.harga_per_kg FROM harga_komoditas h
+                                   WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten
+                                   ORDER BY h.tanggal DESC LIMIT 1) AS harga_terakhir,
+                                  (SELECT MAX(h.tanggal) FROM harga_komoditas h
+                                   WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten) AS tanggal_harga
+                           FROM estimasi_harga e
+                           JOIN komoditas k   ON e.id_komoditas = k.id_komoditas
+                           JOIN kabupaten kab ON e.id_kabupaten = kab.id_kabupaten
+                           WHERE e.id_kabupaten = ?
+                             AND e.tanggal_estimasi = (SELECT MAX(e2.tanggal_estimasi) FROM estimasi_harga e2
+                                                       WHERE e2.id_komoditas = e.id_komoditas
+                                                         AND e2.id_kabupaten = e.id_kabupaten)
+                           ORDER BY k.nama_komoditas');
+    $stmt->execute([$idKab]);
+
+    return array_map(function ($r) {
+        $sekarang = $r['harga_terakhir'] !== null ? (float) $r['harga_terakhir'] : null;
+        $estimasi = (float) $r['harga_estimasi'];
+
+        // Persentase perubahan dan jarak minggu hanya bisa dihitung kalau ada harga pasar
+        $persen = $sekarang ? round(($estimasi - $sekarang) / $sekarang * 100, 1) : null;
+        $minggu = $r['tanggal_harga']
+            ? max(1, (int) round((strtotime($r['tanggal_estimasi']) - strtotime($r['tanggal_harga'])) / 604800))
+            : 4;
+
+        return [
+            'id'              => (string) $r['id_estimasi'],
+            'region_id'       => idWilayah($r['id_kabupaten']),
+            'region_name'     => $r['nama_kabupaten'],
+            'commodity_id'    => (string) $r['id_komoditas'],
+            'commodity_code'  => 'KOM-' . $r['id_komoditas'],
+            'commodity_name'  => $r['nama_komoditas'],
+            'horizon_weeks'   => $minggu,
+            'current_price'   => $sekarang,
+            'estimated_price' => $estimasi,
+            'change_pct'      => $persen,
+            'direction'       => strtolower($r['arah_perubahan']),   // Naik → naik
+            'range_low'       => null,
+            'range_high'      => null,
+            'method'          => 'data_estimasi_sipanen',
+            'review_status'   => 'normal',
+            'display_note'    => $sekarang ? null : 'Belum ada data harga pasar untuk komoditas ini.',
+            'last_good_at'    => null,
+            'data_at'         => date('c'),
+        ];
+    }, $stmt->fetchAll());
+}
+
+// Daftar titik sensor beserta pembacaan terakhirnya; $idKab = null berarti semua wilayah
+function ambilSensor(PDO $pdo, ?int $idKab): array {
+    $where  = $idKab !== null ? ' WHERE l.id_kabupaten = ?' : '';
+    $params = $idKab !== null ? [$idKab] : [];
+
+    // Subquery mengambil pembacaan paling baru milik setiap sensor
+    $stmt = $pdo->prepare('SELECT s.id_sensor, s.kode_sensor, s.status, l.nama_lahan, l.latitude, l.longitude,
+                                  kab.id_kabupaten, kab.nama_kabupaten,
+                                  b.waktu_baca, b.kelembapan_tanah, b.ph_tanah, b.suhu, b.kelembapan_udara
+                           FROM sensor s
+                           JOIN lahan l       ON s.id_lahan = l.id_lahan
+                           JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
+                           LEFT JOIN pembacaan_sensor b
+                                  ON b.id_pembacaan = (SELECT b2.id_pembacaan FROM pembacaan_sensor b2
+                                                       WHERE b2.id_sensor = s.id_sensor
+                                                       ORDER BY b2.waktu_baca DESC, b2.id_pembacaan DESC LIMIT 1)'
+                           . $where . ' ORDER BY kab.nama_kabupaten, s.kode_sensor');
+    $stmt->execute($params);
+
+    return array_map(function ($r) {
+        $latest = null;
+        $titik  = 'offline';
+        $waktu  = null;
+
+        // Sensor dianggap aktif kalau statusnya Aktif dan sudah punya pembacaan
+        if ($r['status'] === 'Aktif' && $r['waktu_baca'] !== null) {
+            $nilai = [
+                'soil_moisture' => (float) $r['kelembapan_tanah'],
+                'soil_ph'       => (float) $r['ph_tanah'],
+                'temperature'   => (float) $r['suhu'],
+                'air_humidity'  => (float) $r['kelembapan_udara'],
+            ];
+            $statusPerVariabel = [];
+            foreach ($nilai as $variabel => $angka) {
+                $statusPerVariabel[$variabel] = statusNilai($variabel, $angka);
+            }
+            $latest = $nilai + ['variable_status' => $statusPerVariabel];
+            $titik  = statusTerburuk($statusPerVariabel);
+            $waktu  = date('c', strtotime($r['waktu_baca']));
+        }
+
+        return [
+            'id'                        => (string) $r['id_sensor'],
+            'code'                      => $r['kode_sensor'],
+            'label'                     => $r['nama_lahan'] . ' (' . $r['kode_sensor'] . ')',
+            'region_id'                 => idWilayah($r['id_kabupaten']),
+            'region_code'               => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
+            'region_name'               => $r['nama_kabupaten'],
+            'lat'                       => (float) $r['latitude'],
+            'lng'                       => (float) $r['longitude'],
+            'status'                    => $titik,
+            'is_offline'                => $titik === 'offline',
+            'is_simulated'              => false,
+            'expected_interval_seconds' => 21600,             // data contoh dibaca sekitar tiap 6 jam
+            'latest'                    => $latest,
+            'measured_at'               => $waktu,
+            'data_at'                   => $waktu,
+        ];
+    }, $stmt->fetchAll());
+}
+
+// Status yang paling buruk dari sekumpulan status: risiko_tinggi > perhatian > aman
+function statusTerburuk(array $daftar): string {
+    if (in_array('risiko_tinggi', $daftar, true)) return 'risiko_tinggi';
+    if (in_array('perhatian', $daftar, true)) return 'perhatian';
+    return 'aman';
+}
+
+// Ringkasan kondisi lahan satu wilayah dari rata-rata pembacaan terakhir sensor yang aktif
+function ringkasanLahan(array $sensor): ?array {
+    if (!$sensor) return null;
+    $aktif = array_values(array_filter($sensor, fn($s) => !$s['is_offline']));
+    if (!$aktif) return null;
+
+    $rata = [];
+    $statusPerVariabel = [];
+    foreach (['soil_moisture', 'soil_ph', 'temperature', 'air_humidity'] as $v) {
+        $rata[$v] = round(array_sum(array_map(fn($s) => $s['latest'][$v], $aktif)) / count($aktif), 2);
+        $statusPerVariabel[$v] = statusTerburuk(array_map(fn($s) => $s['latest']['variable_status'][$v], $aktif));
+    }
+    $waktu = max(array_map(fn($s) => $s['data_at'], $aktif));
+
+    return [
+        'status'               => statusTerburuk($statusPerVariabel),
+        'active_sensor_count'  => count($aktif),
+        'offline_sensor_count' => count($sensor) - count($aktif),
+        'total_sensor_count'   => count($sensor),
+        'averages'             => $rata,
+        'variable_status'      => $statusPerVariabel,
+        'data_at'              => $waktu,
+    ];
+}
+
+// Daftar wilayah DIY (kabupaten/kota) beserta status lahan dan ketersediaan data panen
+function ambilWilayah(PDO $pdo): array {
+    $nama = $pdo->query('SELECT id_kabupaten, nama_kabupaten FROM kabupaten')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $panen = $pdo->query('SELECT l.id_kabupaten, MAX(p.tanggal_panen) AS terakhir
+                          FROM panen p JOIN lahan l ON p.id_lahan = l.id_lahan
+                          GROUP BY l.id_kabupaten')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $hasil = [];
+    foreach (PETA_WILAYAH as $idKab => $idWil) {
+        if (!isset($nama[$idKab])) continue;
+        $lahan  = ringkasanLahan(ambilSensor($pdo, $idKab));
+        $adaPanen = isset($panen[$idKab]);
+        $waktu  = $lahan['data_at'] ?? ($adaPanen ? $panen[$idKab] . 'T00:00:00+07:00' : null);
+        $hasil[] = [
+            'id'       => $idWil,
+            'code'     => KODE_WILAYAH[$idKab],
+            'name'     => $idWil === 'reg-kota-yk' ? $nama[$idKab] : 'Kabupaten ' . $nama[$idKab],
+            'type'     => $idWil === 'reg-kota-yk' ? 'kota' : 'kabupaten',
+            'status'   => $lahan['status'] ?? 'belum_ada_data',
+            'has_data' => $adaPanen || $lahan !== null,
+            'data_at'  => $waktu,
+        ];
+    }
+    return $hasil;
+}
+
+// Hasil panen bulan terakhir di satu wilayah, dijumlahkan per komoditas (langsung dari tabel panen)
+function ringkasanPanen(PDO $pdo, int $idKab): ?array {
+    $stmt = $pdo->prepare("SELECT MAX(DATE_FORMAT(p.tanggal_panen, '%Y-%m-01'))
+                           FROM panen p JOIN lahan l ON p.id_lahan = l.id_lahan
+                           WHERE l.id_kabupaten = ?");
+    $stmt->execute([$idKab]);
+    $bulan = $stmt->fetchColumn();
+    if (!$bulan) return null;
+
+    $stmt = $pdo->prepare("SELECT k.id_komoditas, k.nama_komoditas, l.id_lahan, l.luas_hektar,
+                                  SUM(p.jumlah_kg) AS total_kg, MAX(p.tanggal_panen) AS terakhir
+                           FROM panen p
+                           JOIN lahan l     ON p.id_lahan = l.id_lahan
+                           JOIN komoditas k ON p.id_komoditas = k.id_komoditas
+                           WHERE l.id_kabupaten = ? AND DATE_FORMAT(p.tanggal_panen, '%Y-%m-01') = ?
+                           GROUP BY k.id_komoditas, k.nama_komoditas, l.id_lahan, l.luas_hektar
+                           ORDER BY k.nama_komoditas");
+    $stmt->execute([$idKab, $bulan]);
+
+    // Satu komoditas bisa dipanen dari beberapa lahan: berat dijumlah, luas lahan dijumlah
+    $items = [];
+    $terakhir = $bulan;
+    foreach ($stmt->fetchAll() as $r) {
+        $id = (string) $r['id_komoditas'];
+        $items[$id] ??= [
+            'commodity_id'   => $id,
+            'commodity_code' => 'KOM-' . $id,
+            'commodity_name' => $r['nama_komoditas'],
+            'area_ha'        => 0.0,
+            'production_kg'  => 0.0,
+        ];
+        $items[$id]['area_ha']       += (float) $r['luas_hektar'];
+        $items[$id]['production_kg'] += (float) $r['total_kg'];
+        $terakhir = max($terakhir, $r['terakhir']);
+    }
+
+    return [
+        'period_month' => $bulan,
+        'items'        => array_values($items),
+        'data_at'      => $terakhir . 'T00:00:00+07:00',
+    ];
+}
+
+// Cuaca wilayah: kondisi saat ini dari pembacaan sensor terakhir (kolom cuaca, suhu, kelembapan udara);
+// prakiraan 3 hari ke depan adalah data simulasi karena database belum punya tabel prakiraan cuaca
+function cuacaWilayah(PDO $pdo, int $idKab): array {
+    $sql = 'SELECT b.waktu_baca, b.suhu, b.kelembapan_udara, b.cuaca
+            FROM pembacaan_sensor b
+            JOIN sensor s ON b.id_sensor = s.id_sensor
+            JOIN lahan l  ON s.id_lahan = l.id_lahan';
+    $stmt = $pdo->prepare($sql . ' WHERE l.id_kabupaten = ? ORDER BY b.waktu_baca DESC, b.id_pembacaan DESC LIMIT 1');
+    $stmt->execute([$idKab]);
+    $baca = $stmt->fetch();
+    if (!$baca) {
+        // Wilayah tanpa sensor (misalnya Kota Yogyakarta) memakai pembacaan terbaru di DIY
+        $baca = $pdo->query($sql . ' ORDER BY b.waktu_baca DESC, b.id_pembacaan DESC LIMIT 1')->fetch();
+    }
+
+    $teks = strtolower($baca['cuaca'] ?? 'cerah');
+    $kondisi = str_contains($teks, 'lebat') ? 'hujan_lebat'
+             : (str_contains($teks, 'hujan') ? 'hujan_ringan'
+             : (str_contains($teks, 'berawan') ? 'berawan' : 'cerah'));
+    $suhu   = (float) ($baca['suhu'] ?? 28);
+    $lembap = (float) ($baca['kelembapan_udara'] ?? 75);
+    $waktu  = $baca ? date('c', strtotime($baca['waktu_baca'])) : date('c');
+
+    $hujanMm    = ['cerah' => 0, 'berawan' => 0, 'hujan_ringan' => 5, 'hujan_lebat' => 20];
+    $peluang    = ['cerah' => 15, 'berawan' => 30, 'hujan_ringan' => 70, 'hujan_lebat' => 85];
+    $urutan     = [$kondisi, 'berawan', 'hujan_ringan'];
+    $prakiraan  = [];
+    for ($i = 1; $i <= 3; $i++) {
+        $k = $urutan[$i - 1];
+        $prakiraan[] = [
+            'date'             => date('Y-m-d', strtotime("+$i day")),
+            'condition'        => $k,
+            'temp_min'         => round($suhu - 4, 1),
+            'temp_max'         => round($suhu + 3, 1),
+            'rain_probability' => $peluang[$k],
+            'data_at'          => date('c'),
+        ];
+    }
+
+    return [
+        'current'  => [
+            'condition'    => $kondisi,
+            'temperature'  => $suhu,
+            'air_humidity' => $lembap,
+            'rainfall_mm'  => $hujanMm[$kondisi],
+            'data_at'      => $waktu,
+        ],
+        'forecast' => $prakiraan,
+    ];
+}
+
 // Ambil bagian alamat setelah /api/v1, misalnya "/commodities"
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $path = substr($path, strpos($path, '/api/v1') + strlen('/api/v1'));
@@ -586,45 +922,15 @@ try {
             $params[] = $idKab;
         }
 
-        $dari = ' FROM peringatan_dini pd
-                  JOIN prediksi_panen pp ON pd.id_prediksi = pp.id_prediksi
-                  JOIN lahan l           ON pp.id_lahan = l.id_lahan
-                  JOIN kabupaten kab     ON l.id_kabupaten = kab.id_kabupaten
-                  JOIN komoditas k       ON pp.id_komoditas = k.id_komoditas';
-
-        $stmt = $pdo->prepare('SELECT COUNT(*)' . $dari . $where);
+        $stmt = $pdo->prepare('SELECT COUNT(*)' . SQL_PERINGATAN_DARI . $where);
         $stmt->execute($params);
         $total = (int) $stmt->fetchColumn();
 
-        $stmt = $pdo->prepare('SELECT pd.id_peringatan, pd.waktu_peringatan, pd.pesan,
-                                      pp.tingkat_risiko, pp.estimasi_hasil_kg,
-                                      kab.id_kabupaten, kab.nama_kabupaten,
-                                      k.id_komoditas, k.nama_komoditas' . $dari . $where .
+        $stmt = $pdo->prepare(SQL_PERINGATAN_KOLOM . SQL_PERINGATAN_DARI . $where .
                               " ORDER BY pd.waktu_peringatan DESC LIMIT $pageSize OFFSET $offset");
         $stmt->execute($params);
 
-        $data = array_map(function ($r) {
-            $waktu = date('c', strtotime($r['waktu_peringatan']));   // format ISO, contoh 2026-11-26T08:00:00+07:00
-            return [
-                'id'             => (string) $r['id_peringatan'],
-                'type'           => 'prediksi_panen',
-                'severity'       => $r['tingkat_risiko'] === 'Tinggi' ? 'risiko_tinggi' : 'perhatian',
-                'region_id'      => idWilayah($r['id_kabupaten']),
-                'region_code'    => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
-                'region_name'    => $r['nama_kabupaten'],
-                'sensor_code'    => null,
-                'commodity_id'   => (string) $r['id_komoditas'],
-                'commodity_name' => $r['nama_komoditas'],
-                'variable'       => null,
-                'value'          => (float) $r['estimasi_hasil_kg'],
-                'message'        => $r['pesan'],
-                'opened_at'      => $waktu,
-                'resolved_at'    => null,
-                'data_at'        => $waktu,
-            ];
-        }, $stmt->fetchAll());
-
-        kirim($data, 200, $meta + ['total' => $total]);
+        kirim(array_map('formatPeringatan', $stmt->fetchAll()), 200, $meta + ['total' => $total]);
     }
 
     // GET /api/v1/harvest/predictions → prediksi panen per wilayah, komoditas, dan bulan
@@ -645,44 +951,8 @@ try {
             $syarat[] = 'pp.id_komoditas = ?';
             $params[] = (int) $_GET['commodity_id'];
         }
-        $where = $syarat ? ' WHERE ' . implode(' AND ', $syarat) : '';
 
-        // Prediksi per lahan dijumlahkan menjadi prediksi per wilayah;
-        // tingkat risiko diambil yang paling tinggi (Tinggi = 3, Sedang = 2, Rendah = 1)
-        $stmt = $pdo->prepare("SELECT kab.id_kabupaten, kab.nama_kabupaten,
-                                      k.id_komoditas, k.nama_komoditas,
-                                      DATE_FORMAT(pp.tanggal_prediksi, '%Y-%m-01') AS bulan,
-                                      SUM(pp.estimasi_hasil_kg) AS total_kg,
-                                      MAX(CASE pp.tingkat_risiko WHEN 'Tinggi' THEN 3
-                                                                 WHEN 'Sedang' THEN 2 ELSE 1 END) AS risiko
-                               FROM prediksi_panen pp
-                               JOIN lahan l       ON pp.id_lahan = l.id_lahan
-                               JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
-                               JOIN komoditas k   ON pp.id_komoditas = k.id_komoditas" . $where . "
-                               GROUP BY kab.id_kabupaten, kab.nama_kabupaten, k.id_komoditas, k.nama_komoditas, bulan
-                               ORDER BY k.nama_komoditas, bulan");
-        $stmt->execute($params);
-
-        $namaRisiko = [3 => 'Tinggi', 2 => 'Sedang', 1 => 'Rendah'];
-        $data = array_map(fn($r) => [
-            'id'             => 'pred-' . $r['id_kabupaten'] . '-' . $r['id_komoditas'] . '-' . substr($r['bulan'], 0, 7),
-            'region_id'      => idWilayah($r['id_kabupaten']),
-            'region_name'    => $r['nama_kabupaten'],
-            'commodity_id'   => (string) $r['id_komoditas'],
-            'commodity_code' => 'KOM-' . $r['id_komoditas'],
-            'commodity_name' => $r['nama_komoditas'],
-            'target_month'   => $r['bulan'],
-            'predicted_kg'   => (float) $r['total_kg'],
-            'range_low_kg'   => null,
-            'range_high_kg'  => null,
-            'method'         => 'data_prediksi_sipanen',
-            'review_status'  => 'normal',
-            'display_note'   => 'Tingkat risiko gagal panen: ' . $namaRisiko[(int) $r['risiko']],
-            'last_good_at'   => null,
-            'data_at'        => date('c'),
-        ], $stmt->fetchAll());
-
-        kirim($data);
+        kirim(ambilPrediksi($pdo, $syarat, $params));
     }
 
     // GET /api/v1/prices/estimates → estimasi harga terbaru per komoditas di satu wilayah
@@ -694,59 +964,8 @@ try {
             kirim([]);                                    // wilayah tanpa data di database
         }
 
-        // Subquery: ambil estimasi paling baru per komoditas, lalu harga pasar terakhirnya
-        $stmt = $pdo->prepare('SELECT e.id_estimasi, e.tanggal_estimasi, e.harga_estimasi, e.arah_perubahan,
-                                      k.id_komoditas, k.nama_komoditas, kab.id_kabupaten, kab.nama_kabupaten,
-                                      (SELECT h.harga_per_kg FROM harga_komoditas h
-                                       WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten
-                                       ORDER BY h.tanggal DESC LIMIT 1) AS harga_terakhir,
-                                      (SELECT MAX(h.tanggal) FROM harga_komoditas h
-                                       WHERE h.id_komoditas = e.id_komoditas AND h.id_kabupaten = e.id_kabupaten) AS tanggal_harga
-                               FROM estimasi_harga e
-                               JOIN komoditas k   ON e.id_komoditas = k.id_komoditas
-                               JOIN kabupaten kab ON e.id_kabupaten = kab.id_kabupaten
-                               WHERE e.id_kabupaten = ?
-                                 AND e.tanggal_estimasi = (SELECT MAX(e2.tanggal_estimasi) FROM estimasi_harga e2
-                                                           WHERE e2.id_komoditas = e.id_komoditas
-                                                             AND e2.id_kabupaten = e.id_kabupaten)
-                               ORDER BY k.nama_komoditas');
-        $stmt->execute([$idKab]);
-
-        $data = array_map(function ($r) {
-            $sekarang = $r['harga_terakhir'] !== null ? (float) $r['harga_terakhir'] : null;
-            $estimasi = (float) $r['harga_estimasi'];
-
-            // Persentase perubahan dan jarak minggu hanya bisa dihitung kalau ada harga pasar
-            $persen = $sekarang ? round(($estimasi - $sekarang) / $sekarang * 100, 1) : null;
-            $minggu = $r['tanggal_harga']
-                ? max(1, (int) round((strtotime($r['tanggal_estimasi']) - strtotime($r['tanggal_harga'])) / 604800))
-                : 4;
-
-            return [
-                'id'              => (string) $r['id_estimasi'],
-                'region_id'       => idWilayah($r['id_kabupaten']),
-                'region_name'     => $r['nama_kabupaten'],
-                'commodity_id'    => (string) $r['id_komoditas'],
-                'commodity_code'  => 'KOM-' . $r['id_komoditas'],
-                'commodity_name'  => $r['nama_komoditas'],
-                'horizon_weeks'   => $minggu,
-                'current_price'   => $sekarang,
-                'estimated_price' => $estimasi,
-                'change_pct'      => $persen,
-                'direction'       => strtolower($r['arah_perubahan']),   // Naik → naik
-                'range_low'       => null,
-                'range_high'      => null,
-                'method'          => 'data_estimasi_sipanen',
-                'review_status'   => 'normal',
-                'display_note'    => $sekarang ? null : 'Belum ada data harga pasar untuk komoditas ini.',
-                'last_good_at'    => null,
-                'data_at'         => date('c'),
-            ];
-        }, $stmt->fetchAll());
-
-        kirim($data);
+        kirim(ambilEstimasiHarga($pdo, $idKab));
     }
-
     // GET /api/v1/prices/series → riwayat harga pasar satu komoditas di satu wilayah (untuk grafik)
     if ($method === 'GET' && $path === '/prices/series') {
         wajibLogin($pdo);
@@ -776,78 +995,61 @@ try {
     if ($method === 'GET' && $path === '/sensors') {
         wajibLogin($pdo);
 
-        $where  = '';
-        $params = [];
+        $idKab = null;
         if (!empty($_GET['region_id'])) {
             $idKab = array_search($_GET['region_id'], PETA_WILAYAH, true);
             if ($idKab === false) {
                 kirim([]);
             }
-            $where    = ' WHERE l.id_kabupaten = ?';
-            $params[] = $idKab;
         }
 
-        // Subquery mengambil pembacaan paling baru milik setiap sensor
-        $stmt = $pdo->prepare('SELECT s.id_sensor, s.kode_sensor, s.status, l.nama_lahan, l.latitude, l.longitude,
-                                      kab.id_kabupaten, kab.nama_kabupaten,
-                                      b.waktu_baca, b.kelembapan_tanah, b.ph_tanah, b.suhu, b.kelembapan_udara
-                               FROM sensor s
-                               JOIN lahan l       ON s.id_lahan = l.id_lahan
-                               JOIN kabupaten kab ON l.id_kabupaten = kab.id_kabupaten
-                               LEFT JOIN pembacaan_sensor b
-                                      ON b.id_pembacaan = (SELECT b2.id_pembacaan FROM pembacaan_sensor b2
-                                                           WHERE b2.id_sensor = s.id_sensor
-                                                           ORDER BY b2.waktu_baca DESC, b2.id_pembacaan DESC LIMIT 1)'
-                               . $where . ' ORDER BY kab.nama_kabupaten, s.kode_sensor');
-        $stmt->execute($params);
-
-        $data = array_map(function ($r) {
-            $latest = null;
-            $titik  = 'offline';
-            $waktu  = null;
-
-            // Sensor dianggap aktif kalau statusnya Aktif dan sudah punya pembacaan
-            if ($r['status'] === 'Aktif' && $r['waktu_baca'] !== null) {
-                $nilai = [
-                    'soil_moisture' => (float) $r['kelembapan_tanah'],
-                    'soil_ph'       => (float) $r['ph_tanah'],
-                    'temperature'   => (float) $r['suhu'],
-                    'air_humidity'  => (float) $r['kelembapan_udara'],
-                ];
-                $statusPerVariabel = [];
-                foreach ($nilai as $variabel => $angka) {
-                    $statusPerVariabel[$variabel] = statusNilai($variabel, $angka);
-                }
-                $latest = $nilai + ['variable_status' => $statusPerVariabel];
-
-                // Status titik = status variabel yang paling buruk
-                $titik = in_array('risiko_tinggi', $statusPerVariabel, true) ? 'risiko_tinggi'
-                       : (in_array('perhatian', $statusPerVariabel, true) ? 'perhatian' : 'aman');
-                $waktu = date('c', strtotime($r['waktu_baca']));
-            }
-
-            return [
-                'id'                        => (string) $r['id_sensor'],
-                'code'                      => $r['kode_sensor'],
-                'label'                     => $r['nama_lahan'] . ' (' . $r['kode_sensor'] . ')',
-                'region_id'                 => idWilayah($r['id_kabupaten']),
-                'region_code'               => KODE_WILAYAH[(int) $r['id_kabupaten']] ?? null,
-                'region_name'               => $r['nama_kabupaten'],
-                'lat'                       => (float) $r['latitude'],
-                'lng'                       => (float) $r['longitude'],
-                'status'                    => $titik,
-                'is_offline'                => $titik === 'offline',
-                'is_simulated'              => false,
-                'expected_interval_seconds' => 21600,             // data contoh dibaca sekitar tiap 6 jam
-                'latest'                    => $latest,
-                'measured_at'               => $waktu,
-                'data_at'                   => $waktu,
-            ];
-        }, $stmt->fetchAll());
-
-        kirim($data);
+        kirim(ambilSensor($pdo, $idKab));
     }
 
+    // GET /api/v1/regions → daftar 5 wilayah DIY untuk dashboard
+    if ($method === 'GET' && $path === '/regions') {
+        wajibLogin($pdo);
+        kirim(ambilWilayah($pdo));
+    }
+
+    // GET /api/v1/regions/{id}/summary → ringkasan dashboard satu wilayah, semuanya dari database:
+    // kondisi lahan (sensor), panen bulan terakhir, prediksi, estimasi harga, dan peringatan dini
+    if ($method === 'GET' && preg_match('#^/regions/([a-z-]+)/summary$#', $path, $cocok)) {
+        wajibLogin($pdo);
+
+        $idKab = array_search($cocok[1], PETA_WILAYAH, true);
+        $wilayah = array_values(array_filter(ambilWilayah($pdo), fn($w) => $w['id'] === $cocok[1]));
+        if ($idKab === false || !$wilayah) {
+            gagal('Wilayah tidak ditemukan.', 'NOT_FOUND', 404);
+        }
+
+        // Prediksi yang ditampilkan hanya untuk bulan prediksi paling akhir
+        $prediksi = ambilPrediksi($pdo, ['l.id_kabupaten = ?'], [$idKab]);
+        $bulanAkhir = $prediksi ? max(array_column($prediksi, 'target_month')) : null;
+        $prediksi = array_values(array_filter($prediksi, fn($p) => $p['target_month'] === $bulanAkhir));
+
+        $stmt = $pdo->prepare(SQL_PERINGATAN_KOLOM . SQL_PERINGATAN_DARI .
+                              ' WHERE l.id_kabupaten = ? ORDER BY pd.waktu_peringatan DESC');
+        $stmt->execute([$idKab]);
+        $peringatan = array_map('formatPeringatan', $stmt->fetchAll());
+        $tinggi = array_values(array_filter($peringatan, fn($p) => $p['severity'] === 'risiko_tinggi'));
+
+        // Prakiraan cuaca masih simulasi, jadi ringkasan ini tetap ditandai data_simulasi
+        kirim([
+            'region'          => $wilayah[0],
+            'land'            => ringkasanLahan(ambilSensor($pdo, $idKab)),
+            'weather'         => cuacaWilayah($pdo, $idKab),
+            'harvest'         => ringkasanPanen($pdo, $idKab),
+            'predictions'     => $prediksi,
+            'price_estimates' => ambilEstimasiHarga($pdo, $idKab),
+            'alerts'          => [
+                'active_total'      => count($peringatan),
+                'high_risk_count'   => count($tinggi),
+                'attention_count'   => count($peringatan) - count($tinggi),
+                'active_high_risk'  => $tinggi,
+            ],
+        ], 200, ['data_simulasi' => true]);
+    }
     // GET /api/v1/sensors/{kode}/readings → riwayat pembacaan satu sensor untuk grafik
     if ($method === 'GET' && preg_match('#^/sensors/([A-Za-z0-9-]+)/readings$#', $path, $cocok)) {
         wajibLogin($pdo);
