@@ -26,7 +26,7 @@ services:
         ipv4_address: 172.28.0.10
 
   db:
-    image: mysql:8.0
+    image: mariadb:11.4
     container_name: sipanen-db
     restart: unless-stopped
     environment:
@@ -36,7 +36,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       TZ: Asia/Jakarta
     volumes:
-      - sipanen_db_data:/var/lib/mysql
+      - sipanen_mariadb_data:/var/lib/mysql
       - ./docs/erd/01_skema.sql:/docker-entrypoint-initdb.d/01_skema.sql:ro
       - ./docs/erd/02_data.sql:/docker-entrypoint-initdb.d/02_data.sql:ro
     # port 3306 tidak dibuka ke host, hanya diakses dari network internal
@@ -44,7 +44,7 @@ services:
       sipanennetwork:
         ipv4_address: 172.28.0.20
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "mariadb-admin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -91,5 +91,5 @@ networks:
         - subnet: 172.28.0.0/24
 
 volumes:
-  sipanen_db_data:
-    name: sipanen_db_data
+  sipanen_mariadb_data:
+    name: sipanen_mariadb_data

@@ -40,7 +40,7 @@ Peran: Network dan IoT
 | `web/` | Frontend React + TypeScript (Vite) |
 | `api/v1/index.php` | Backend REST API yang dipakai frontend React |
 | `api/v1/.htaccess` | Mengarahkan semua alamat `/api/v1/...` ke `index.php` |
-| `config/database.php` | Koneksi PDO ke MySQL, membaca `.env` |
+| `config/database.php` | Koneksi PDO ke MySQL/MariaDB, membaca `.env` |
 | `models/panen.php` | Fungsi simpan dan tampil data panen |
 | `docs/erd/` | Skema database, data contoh, query, dan ERD |
 | `panen/index.php`, `api/komoditas.php`, `api/panen.php` | Halaman dan API PHP versi awal |
@@ -105,11 +105,11 @@ Sistem dapat dijalankan sebagai tiga container yang terhubung dalam satu network
 | Container | Fungsi | Image | Port (host → container) |
 | --- | --- | --- | --- |
 | `sipanen-web` | Web server Apache + PHP 8.2, melayani frontend React dan REST API | dibangun dari `docker/web/Dockerfile` | `8080 → 80` |
-| `sipanen-db` | Database server MySQL 8.0 | `mysql:8.0` | tidak dibuka ke host |
+| `sipanen-db` | Database server MariaDB 11.4 | `mariadb:11.4` | tidak dibuka ke host |
 | `sipanen-nagios` | Monitoring web (PING, HTTP) dan database (PING, port 3306) | `jasonrivers/nagios` | `8081 → 80` |
 
 - Network: `sipanennetwork` (bridge). Container saling memanggil dengan nama service (`web`, `db`), bukan IP.
-- Volume: `sipanen_db_data` menyimpan data MySQL agar tidak hilang saat container dihapus.
+- Volume: `sipanen_mariadb_data` menyimpan data MariaDB agar tidak hilang saat container dihapus.
 - Kredensial dibaca dari file `.env` yang tidak disimpan di repository.
 
 ### File Docker
