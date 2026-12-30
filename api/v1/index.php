@@ -61,7 +61,7 @@ function formatPengguna(array $u): array {
         'full_name'            => $u['nama'],
         'role'                 => $u['peran'],
         'region_id'            => $wilayah,
-        'must_change_password' => false,
+        'must_change_password' => (bool) $u['wajib_ganti_password'],
         'assigned_region_ids'  => $u['peran'] === 'penyuluh' ? [$wilayah] : [],
         'phone'                => null,
     ];
@@ -72,17 +72,21 @@ function penggunaLogin(PDO $pdo): ?array {
     if (empty($_SESSION['id_pengguna'])) {
         return null;
     }
-    $stmt = $pdo->prepare('SELECT id_pengguna, nama, email, peran, id_kabupaten
-                           FROM pengguna WHERE id_pengguna = ?');
+    $stmt = $pdo->prepare('SELECT id_pengguna, nama, email, peran, id_kabupaten, wajib_ganti_password
+                           FROM pengguna WHERE id_pengguna = ? AND aktif = 1');
     $stmt->execute([$_SESSION['id_pengguna']]);
     return $stmt->fetch() ?: null;
 }
 
 // Menghentikan permintaan dengan 401 kalau belum login
-function wajibLogin(PDO $pdo): array {
+// Akun dengan password sementara hanya boleh membuka profil dan mengganti password
+function wajibLogin(PDO $pdo, bool $bolehPasswordSementara = false): array {
     $u = penggunaLogin($pdo);
     if (!$u) {
         gagal('Sesi berakhir, silakan masuk lagi', 'UNAUTHENTICATED', 401);
+    }
+    if ($u['wajib_ganti_password'] && !$bolehPasswordSementara) {
+        gagal('Anda wajib mengganti password sementara terlebih dahulu.', 'PASSWORD_CHANGE_REQUIRED', 403);
     }
     return $u;
 }
@@ -137,10 +141,37 @@ function cekIsianPanen(PDO $pdo, int $idKomoditas, string $tanggal, float $jumla
     if ($jumlah <= 0) {
         gagal('Jumlah hasil panen harus lebih dari 0', 'VALIDATION_ERROR', 400);
     }
+    if ($jumlah > 10000000) {
+        gagal('Jumlah hasil panen maksimal 10.000.000 kg', 'VALIDATION_ERROR', 400);
+    }
     $stmt = $pdo->prepare('SELECT COUNT(*) FROM komoditas WHERE id_komoditas = ?');
     $stmt->execute([$idKomoditas]);
     if (!$stmt->fetchColumn()) {
         gagal('Komoditas tidak ditemukan.', 'VALIDATION_ERROR', 400);
+    }
+}
+
+// Memeriksa luas panen (hektar) dan catatan dari form
+function cekLuas($luas): float {
+    $luas = (float) $luas;
+    if ($luas < 0.01 || $luas > 100) {
+        gagal('Luas panen harus antara 0,01 dan 100 hektar', 'VALIDATION_ERROR', 400);
+    }
+    return $luas;
+}
+
+function cekCatatan($catatan): ?string {
+    $catatan = trim((string) $catatan);
+    if (mb_strlen($catatan) > 500) {
+        gagal('Catatan maksimal 500 karakter', 'VALIDATION_ERROR', 400);
+    }
+    return $catatan === '' ? null : $catatan;
+}
+
+// Aturan password: minimal 8 karakter, memuat huruf dan angka
+function cekPasswordBaru(string $password): void {
+    if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
+        gagal('Password minimal 8 karakter dan harus memuat huruf dan angka', 'VALIDATION_ERROR', 400);
     }
 }
 
@@ -160,7 +191,8 @@ function ambilPanenUntukDiubah(PDO $pdo, array $u, int $idPanen, string $aksi): 
         gagal("Anda tidak dapat $aksi catatan panen.", 'FORBIDDEN', 403);
     }
     [$syarat, $params] = syaratAkses($u);
-    $stmt = $pdo->prepare("SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg, p.id_komoditas, p.id_lahan
+    $stmt = $pdo->prepare("SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg, p.id_komoditas, p.id_lahan,
+                                  COALESCE(p.luas_panen, l.luas_hektar) AS luas_panen, p.catatan
                            FROM panen p JOIN lahan l ON p.id_lahan = l.id_lahan
                            WHERE p.id_panen = ? AND $syarat");
     $stmt->execute(array_merge([$idPanen], $params));
@@ -173,9 +205,24 @@ function ambilPanenUntukDiubah(PDO $pdo, array $u, int $idPanen, string $aksi): 
 
 // Mencatat perubahan ke tabel riwayat_panen (siapa, kapan, alasan, data sebelum diubah)
 function catatRiwayat(PDO $pdo, array $lama, string $aksi, string $alasan, int $idPengguna): void {
-    $stmt = $pdo->prepare('INSERT INTO riwayat_panen (id_panen, aksi, alasan, data_lama, id_pengguna)
-                           VALUES (?, ?, ?, ?, ?)');
-    $stmt->execute([$lama['id_panen'], $aksi, $alasan, json_encode($lama), $idPengguna]);
+    $stmt = $pdo->prepare('INSERT INTO riwayat_panen (id_panen, aksi, alasan, data_lama, id_pengguna, waktu)
+                           VALUES (?, ?, ?, ?, ?, ?)');
+    $stmt->execute([$lama['id_panen'], $aksi, $alasan, json_encode($lama), $idPengguna, date('Y-m-d H:i:s')]);
+}
+
+// Membuat lahan pertama untuk petani baru, memakai titik tengah kabupaten sebagai lokasi
+function buatLahanAwal(PDO $pdo, int $idPetani, float $luas): int {
+    $titikTengah = [1 => [-7.7167, 110.3556], 2 => [-7.8881, 110.3289], 3 => [-7.8267, 110.1641],
+                    4 => [-7.9650, 110.6030], 5 => [-7.7956, 110.3695]];
+    $stmt = $pdo->prepare('SELECT nama, id_kabupaten FROM pengguna WHERE id_pengguna = ?');
+    $stmt->execute([$idPetani]);
+    $p = $stmt->fetch();
+    [$lat, $lng] = $titikTengah[(int) $p['id_kabupaten']] ?? $titikTengah[5];
+
+    $stmt = $pdo->prepare('INSERT INTO lahan (nama_lahan, luas_hektar, latitude, longitude, id_kabupaten, id_pengguna)
+                           VALUES (?, ?, ?, ?, ?, ?)');
+    $stmt->execute([mb_substr('Lahan ' . $p['nama'], 0, 100), $luas, $lat, $lng, $p['id_kabupaten'], $idPetani]);
+    return (int) $pdo->lastInsertId();
 }
 
 // Membaca isi permintaan berformat JSON (dari fetch frontend) menjadi array PHP
@@ -185,8 +232,8 @@ function bacaJson(): array {
 }
 
 // Query dasar data panen, dipakai bersama oleh daftar dan detail panen
-const SQL_PANEN = 'SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg,
-                          l.luas_hektar, kab.id_kabupaten, kab.nama_kabupaten,
+const SQL_PANEN = 'SELECT p.id_panen, p.tanggal_panen, p.jumlah_kg, p.catatan, p.dibuat_pada,
+                          COALESCE(p.luas_panen, l.luas_hektar) AS luas_hektar, kab.id_kabupaten, kab.nama_kabupaten,
                           k.id_komoditas, k.nama_komoditas, u.nama AS nama_petani
                    FROM panen p
                    JOIN lahan l       ON p.id_lahan = l.id_lahan
@@ -206,9 +253,9 @@ function formatPanen(array $r): array {
         'harvest_date'   => $r['tanggal_panen'],
         'area_ha'        => (float) $r['luas_hektar'],
         'quantity_kg'    => (float) $r['jumlah_kg'],
-        'notes'          => null,
-        'created_at'     => $r['tanggal_panen'] . 'T00:00:00+07:00',
-        'data_at'        => $r['tanggal_panen'] . 'T00:00:00+07:00',
+        'notes'          => $r['catatan'],
+        'created_at'     => date('c', strtotime($r['dibuat_pada'] ?? $r['tanggal_panen'])),
+        'data_at'        => date('c', strtotime($r['dibuat_pada'] ?? $r['tanggal_panen'])),
         'farmer_name'    => $r['nama_petani'],
     ];
 }
@@ -464,17 +511,17 @@ function ringkasanPanen(PDO $pdo, int $idKab): ?array {
     $bulan = $stmt->fetchColumn();
     if (!$bulan) return null;
 
-    $stmt = $pdo->prepare("SELECT k.id_komoditas, k.nama_komoditas, l.id_lahan, l.luas_hektar,
+    $stmt = $pdo->prepare("SELECT k.id_komoditas, k.nama_komoditas,
+                                  SUM(COALESCE(p.luas_panen, l.luas_hektar)) AS luas_hektar,
                                   SUM(p.jumlah_kg) AS total_kg, MAX(p.tanggal_panen) AS terakhir
                            FROM panen p
                            JOIN lahan l     ON p.id_lahan = l.id_lahan
                            JOIN komoditas k ON p.id_komoditas = k.id_komoditas
                            WHERE l.id_kabupaten = ? AND DATE_FORMAT(p.tanggal_panen, '%Y-%m-01') = ?
-                           GROUP BY k.id_komoditas, k.nama_komoditas, l.id_lahan, l.luas_hektar
+                           GROUP BY k.id_komoditas, k.nama_komoditas
                            ORDER BY k.nama_komoditas");
     $stmt->execute([$idKab, $bulan]);
 
-    // Satu komoditas bisa dipanen dari beberapa lahan: berat dijumlah, luas lahan dijumlah
     $items = [];
     $terakhir = $bulan;
     foreach ($stmt->fetchAll() as $r) {
@@ -566,7 +613,8 @@ try {
             $email .= '@sipanen.id';
         }
 
-        $stmt = $pdo->prepare('SELECT id_pengguna, nama, email, password_hash, peran, id_kabupaten
+        $stmt = $pdo->prepare('SELECT id_pengguna, nama, email, password_hash, peran, id_kabupaten,
+                                      aktif, wajib_ganti_password
                                FROM pengguna WHERE email = ?');
         $stmt->execute([$email]);
         $u = $stmt->fetch();
@@ -574,6 +622,9 @@ try {
         // Pesan dibuat sama untuk email salah maupun password salah
         if (!$u || !password_verify($password, $u['password_hash'])) {
             gagal('Username atau password salah', 'UNAUTHENTICATED', 401);
+        }
+        if (!$u['aktif']) {
+            gagal('Akun ini dinonaktifkan. Hubungi Administrator.', 'UNAUTHENTICATED', 401);
         }
 
         session_regenerate_id(true);
@@ -585,12 +636,30 @@ try {
 
     // GET /api/v1/me → profil pengguna yang sedang login
     if ($method === 'GET' && $path === '/me') {
-        kirim(formatPengguna(wajibLogin($pdo)));
+        kirim(formatPengguna(wajibLogin($pdo, true)));
+    }
+
+    // POST /api/v1/me/password → pengguna mengganti passwordnya sendiri
+    if ($method === 'POST' && $path === '/me/password') {
+        $u    = wajibLogin($pdo, true);
+        $body = bacaJson();
+
+        $stmt = $pdo->prepare('SELECT password_hash FROM pengguna WHERE id_pengguna = ?');
+        $stmt->execute([$u['id_pengguna']]);
+        if (!password_verify((string) ($body['current_password'] ?? ''), $stmt->fetchColumn())) {
+            gagal('Password saat ini tidak sesuai.', 'VALIDATION_ERROR', 400);
+        }
+        $baru = (string) ($body['new_password'] ?? '');
+        cekPasswordBaru($baru);
+
+        $stmt = $pdo->prepare('UPDATE pengguna SET password_hash = ?, wajib_ganti_password = 0 WHERE id_pengguna = ?');
+        $stmt->execute([password_hash($baru, PASSWORD_DEFAULT), $u['id_pengguna']]);
+        kirim(['ok' => true]);
     }
 
     // POST /api/v1/auth/refresh → cek apakah sesi masih berlaku
     if ($method === 'POST' && $path === '/auth/refresh') {
-        wajibLogin($pdo);
+        wajibLogin($pdo, true);
         kirim(['ok' => true]);
     }
 
@@ -607,13 +676,27 @@ try {
         $rows = $pdo->query('SELECT id_komoditas, nama_komoditas, satuan
                              FROM komoditas ORDER BY nama_komoditas')->fetchAll();
 
+        // Kalau wilayah dikirim, tandai komoditas yang punya data di wilayah itu
+        $tersedia = null;
+        $idKab = array_search($_GET['region_id'] ?? '', PETA_WILAYAH, true);
+        if ($idKab !== false) {
+            $stmt = $pdo->prepare('SELECT p.id_komoditas FROM panen p JOIN lahan l ON p.id_lahan = l.id_lahan
+                                   WHERE l.id_kabupaten = ?
+                                   UNION SELECT pp.id_komoditas FROM prediksi_panen pp JOIN lahan l ON pp.id_lahan = l.id_lahan
+                                   WHERE l.id_kabupaten = ?
+                                   UNION SELECT id_komoditas FROM harga_komoditas WHERE id_kabupaten = ?
+                                   UNION SELECT id_komoditas FROM estimasi_harga WHERE id_kabupaten = ?');
+            $stmt->execute([$idKab, $idKab, $idKab, $idKab]);
+            $tersedia = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        }
+
         // Ubah nama kolom database (Indonesia) ke nama yang dipakai frontend (Inggris)
         $data = array_map(fn($r) => [
             'id'        => (string) $r['id_komoditas'],
             'code'      => 'KOM-' . $r['id_komoditas'],
             'name'      => $r['nama_komoditas'],
             'unit'      => $r['satuan'],
-            'available' => true,
+            'available' => $tersedia === null || in_array((int) $r['id_komoditas'], $tersedia, true),
         ], $rows);
 
         kirim($data);
@@ -683,6 +766,8 @@ try {
         $tanggal     = (string) ($body['harvest_date'] ?? '');
         $jumlah      = (float) ($body['quantity_kg'] ?? 0);
         cekIsianPanen($pdo, $idKomoditas, $tanggal, $jumlah);
+        $luas        = cekLuas($body['area_ha'] ?? 0);
+        $catatan     = cekCatatan($body['notes'] ?? '');
 
         // 2. Tentukan petani pemilik data
         if ($u['peran'] === 'petani') {
@@ -706,12 +791,17 @@ try {
             $stmt->execute([$idPetani]);
         }
         $idLahan = (int) $stmt->fetchColumn();
+
+        // Petani baru belum punya lahan: buatkan otomatis di titik tengah kabupatennya
+        if (!$idLahan && empty($body['land_id'])) {
+            $idLahan = buatLahanAwal($pdo, $idPetani, $luas);
+        }
         if (!$idLahan) {
             gagal('Lahan tidak ditemukan untuk petani ini.', 'VALIDATION_ERROR', 400);
         }
 
         // 4. Simpan memakai fungsi yang sudah ada di models/panen.php
-        tambahPanen($pdo, $tanggal, $jumlah, $idLahan, $idKomoditas);
+        tambahPanen($pdo, $tanggal, $jumlah, $idLahan, $idKomoditas, $luas, $catatan);
         kirim(['id' => (string) $pdo->lastInsertId()], 201);
     }
 
@@ -727,13 +817,16 @@ try {
         $tanggal     = (string) ($body['harvest_date'] ?? $lama['tanggal_panen']);
         $jumlah      = (float) ($body['quantity_kg'] ?? $lama['jumlah_kg']);
         cekIsianPanen($pdo, $idKomoditas, $tanggal, $jumlah);
+        $luas        = cekLuas($body['area_ha'] ?? $lama['luas_panen']);
+        $catatan     = cekCatatan(array_key_exists('notes', $body) ? $body['notes'] : $lama['catatan']);
 
         // Transaksi: catat riwayat dan ubah data harus berhasil berdua, atau batal berdua
         $pdo->beginTransaction();
         catatRiwayat($pdo, $lama, 'ubah', $alasan, (int) $u['id_pengguna']);
-        $stmt = $pdo->prepare('UPDATE panen SET tanggal_panen = ?, jumlah_kg = ?, id_komoditas = ?
+        $stmt = $pdo->prepare('UPDATE panen SET tanggal_panen = ?, jumlah_kg = ?, id_komoditas = ?,
+                                      luas_panen = ?, catatan = ?
                                WHERE id_panen = ?');
-        $stmt->execute([$tanggal, $jumlah, $idKomoditas, $lama['id_panen']]);
+        $stmt->execute([$tanggal, $jumlah, $idKomoditas, $luas, $catatan, $lama['id_panen']]);
         $pdo->commit();
 
         kirim(['ok' => true]);
@@ -804,22 +897,22 @@ try {
         $pageSize = min(100, max(1, (int) ($_GET['page_size'] ?? 20)));
         $offset   = ($page - 1) * $pageSize;
 
-        $where  = '';
+        $where  = ' WHERE 1 = 1';
         $params = [];
         if (!empty($_GET['role'])) {
-            $where    = ' WHERE u.peran = ?';
+            $where   .= ' AND u.peran = ?';
             $params[] = (string) $_GET['role'];
         }
-        // Database belum punya kolom status aktif, jadi semua akun dianggap aktif
-        if (($_GET['is_active'] ?? '') === 'false') {
-            kirim([], 200, ['data_simulasi' => false, 'page' => $page, 'page_size' => $pageSize, 'total' => 0]);
+        if (in_array($_GET['is_active'] ?? '', ['true', 'false'], true)) {
+            $where   .= ' AND u.aktif = ?';
+            $params[] = $_GET['is_active'] === 'true' ? 1 : 0;
         }
 
         $stmt = $pdo->prepare('SELECT COUNT(*) FROM pengguna u' . $where);
         $stmt->execute($params);
         $total = (int) $stmt->fetchColumn();
 
-        $stmt = $pdo->prepare('SELECT u.id_pengguna, u.nama, u.email, u.peran, u.id_kabupaten, k.nama_kabupaten
+        $stmt = $pdo->prepare('SELECT u.id_pengguna, u.nama, u.email, u.peran, u.id_kabupaten, u.aktif, k.nama_kabupaten
                                FROM pengguna u
                                JOIN kabupaten k ON u.id_kabupaten = k.id_kabupaten' . $where .
                               " ORDER BY u.id_pengguna LIMIT $pageSize OFFSET $offset");
@@ -835,7 +928,7 @@ try {
                 'role'                => $r['peran'],
                 'region_id'           => $wilayah,
                 'region_name'         => $seluruhDiy ? null : $r['nama_kabupaten'],
-                'is_active'           => true,
+                'is_active'           => (bool) $r['aktif'],
                 'assigned_region_ids' => $r['peran'] === 'penyuluh' ? [$wilayah] : [],
                 'last_login_at'       => null,
                 'created_at'          => null,
@@ -858,7 +951,7 @@ try {
 
         // 1. Periksa isian
         if (!preg_match('/^[a-z0-9_.]{4,32}$/', $username)) {
-            gagal('Username harus 4–32 karakter (huruf kecil, angka, atau garis bawah).', 'VALIDATION_ERROR', 400);
+            gagal('Username harus 4–32 karakter (huruf kecil, angka, titik, atau garis bawah).', 'VALIDATION_ERROR', 400);
         }
         if (mb_strlen($nama) < 2 || mb_strlen($nama) > 100) {
             gagal('Nama lengkap wajib diisi.', 'VALIDATION_ERROR', 400);
@@ -866,9 +959,7 @@ try {
         if (!in_array($peran, ['petani', 'penyuluh', 'pemda', 'admin'], true)) {
             gagal('Peran tidak dikenal.', 'VALIDATION_ERROR', 400);
         }
-        if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
-            gagal('Password minimal 8 karakter dan harus memuat huruf dan angka', 'VALIDATION_ERROR', 400);
-        }
+        cekPasswordBaru($password);
 
         // 2. Tentukan kabupaten: dari pilihan wilayah, atau Kota Yogyakarta (kantor DIY) kalau kosong
         $idKab = 5;
@@ -890,11 +981,129 @@ try {
         }
 
         // 4. Simpan, password di-hash dulu (tidak pernah disimpan apa adanya)
-        $stmt = $pdo->prepare('INSERT INTO pengguna (nama, email, password_hash, peran, id_kabupaten)
-                               VALUES (?, ?, ?, ?, ?)');
+        $stmt = $pdo->prepare('INSERT INTO pengguna (nama, email, password_hash, peran, id_kabupaten, wajib_ganti_password)
+                               VALUES (?, ?, ?, ?, ?, 1)');
         $stmt->execute([$nama, $email, password_hash($password, PASSWORD_DEFAULT), $peran, $idKab]);
 
         kirim(['id' => (string) $pdo->lastInsertId()], 201);
+    }
+
+    // PATCH /api/v1/admin/users/{id} → ubah peran, status aktif, atau password sementara (khusus admin)
+    if ($method === 'PATCH' && preg_match('#^/admin/users/(\d+)$#', $path, $cocok)) {
+        $u = wajibLogin($pdo);
+        wajibPeran($u, ['admin']);
+        $id   = (int) $cocok[1];
+        $body = bacaJson();
+
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM pengguna WHERE id_pengguna = ?');
+        $stmt->execute([$id]);
+        if (!$stmt->fetchColumn()) {
+            gagal('Pengguna tidak ditemukan.', 'NOT_FOUND', 404);
+        }
+        // Mencegah admin mengunci dirinya sendiri
+        if ($id === (int) $u['id_pengguna'] && (isset($body['role']) || isset($body['is_active']))) {
+            gagal('Anda tidak dapat mengubah peran atau status akun Anda sendiri.', 'VALIDATION_ERROR', 400);
+        }
+
+        if (isset($body['role'])) {
+            if (!in_array($body['role'], ['petani', 'penyuluh', 'pemda', 'admin'], true)) {
+                gagal('Peran tidak dikenal.', 'VALIDATION_ERROR', 400);
+            }
+            $pdo->prepare('UPDATE pengguna SET peran = ? WHERE id_pengguna = ?')->execute([$body['role'], $id]);
+        }
+        if (isset($body['is_active'])) {
+            $pdo->prepare('UPDATE pengguna SET aktif = ? WHERE id_pengguna = ?')->execute([$body['is_active'] ? 1 : 0, $id]);
+        }
+        if (isset($body['temp_password'])) {
+            cekPasswordBaru((string) $body['temp_password']);
+            $pdo->prepare('UPDATE pengguna SET password_hash = ?, wajib_ganti_password = 1 WHERE id_pengguna = ?')
+                ->execute([password_hash((string) $body['temp_password'], PASSWORD_DEFAULT), $id]);
+        }
+        kirim(['ok' => true]);
+    }
+
+    // PUT /api/v1/admin/users/{id}/assignments → kabupaten tugas penyuluh (khusus admin)
+    if ($method === 'PUT' && preg_match('#^/admin/users/(\d+)/assignments$#', $path, $cocok)) {
+        wajibPeran(wajibLogin($pdo), ['admin']);
+        $wilayah = bacaJson()['region_ids'] ?? [];
+
+        // Tabel pengguna menyimpan satu id_kabupaten, jadi satu penyuluh bertugas di satu kabupaten
+        if (!is_array($wilayah) || count($wilayah) !== 1) {
+            gagal('Pilih tepat satu kabupaten penugasan.', 'VALIDATION_ERROR', 400);
+        }
+        $idKab = array_search(reset($wilayah), PETA_WILAYAH, true);
+        if ($idKab === false) {
+            gagal('Wilayah tidak ditemukan.', 'VALIDATION_ERROR', 400);
+        }
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM pengguna WHERE id_pengguna = ? AND peran = 'penyuluh'");
+        $stmt->execute([(int) $cocok[1]]);
+        if (!$stmt->fetchColumn()) {
+            gagal('Penugasan wilayah hanya berlaku untuk peran penyuluh.', 'VALIDATION_ERROR', 400);
+        }
+        $pdo->prepare('UPDATE pengguna SET id_kabupaten = ? WHERE id_pengguna = ?')->execute([$idKab, (int) $cocok[1]]);
+        kirim(['ok' => true]);
+    }
+
+    // GET /api/v1/admin/record-revisions → log koreksi dan penghapusan dari tabel riwayat_panen
+    if ($method === 'GET' && $path === '/admin/record-revisions') {
+        wajibPeran(wajibLogin($pdo), ['admin']);
+
+        $page     = max(1, (int) ($_GET['page'] ?? 1));
+        $pageSize = min(100, max(1, (int) ($_GET['page_size'] ?? 20)));
+        $offset   = ($page - 1) * $pageSize;
+
+        $where  = ' WHERE 1 = 1';
+        $params = [];
+        if (!empty($_GET['record_id'])) { $where .= ' AND r.id_panen = ?';  $params[] = (int) $_GET['record_id']; }
+        if (!empty($_GET['editor']))    { $where .= ' AND u.email LIKE ?';  $params[] = '%' . $_GET['editor'] . '%'; }
+        if (!empty($_GET['from']))      { $where .= ' AND r.waktu >= ?';    $params[] = substr($_GET['from'], 0, 10) . ' 00:00:00'; }
+        if (!empty($_GET['to']))        { $where .= ' AND r.waktu <= ?';    $params[] = substr($_GET['to'], 0, 10) . ' 23:59:59'; }
+        $dari = ' FROM riwayat_panen r JOIN pengguna u ON r.id_pengguna = u.id_pengguna' . $where;
+
+        $stmt = $pdo->prepare('SELECT COUNT(*)' . $dari);
+        $stmt->execute($params);
+        $total = (int) $stmt->fetchColumn();
+
+        $stmt = $pdo->prepare('SELECT r.id_riwayat, r.id_panen, r.aksi, r.alasan, r.data_lama, r.waktu, u.email' .
+                              $dari . " ORDER BY r.id_riwayat DESC LIMIT $pageSize OFFSET $offset");
+        $stmt->execute($params);
+
+        // Nilai baru = data lama pada koreksi berikutnya, atau isi tabel panen sekarang
+        $berikut  = $pdo->prepare('SELECT data_lama FROM riwayat_panen WHERE id_panen = ? AND id_riwayat > ?
+                                   ORDER BY id_riwayat LIMIT 1');
+        $sekarang = $pdo->prepare('SELECT * FROM panen WHERE id_panen = ?');
+        $nilai = fn(array $d) => [
+            'harvest_date' => $d['tanggal_panen'],
+            'commodity_id' => (string) $d['id_komoditas'],
+            'area_ha'      => isset($d['luas_panen']) ? (float) $d['luas_panen'] : null,
+            'quantity_kg'  => (float) $d['jumlah_kg'],
+        ];
+
+        $data = array_map(function ($r) use ($berikut, $sekarang, $nilai) {
+            $baru = null;
+            if ($r['aksi'] === 'ubah') {
+                $berikut->execute([$r['id_panen'], $r['id_riwayat']]);
+                $json = $berikut->fetchColumn();
+                if ($json) {
+                    $baru = json_decode($json, true);
+                } else {
+                    $sekarang->execute([$r['id_panen']]);
+                    $baru = $sekarang->fetch() ?: null;
+                }
+            }
+            return [
+                'id'         => (string) $r['id_riwayat'],
+                'record_id'  => (string) $r['id_panen'],
+                'edited_at'  => date('c', strtotime($r['waktu'])),
+                'editor'     => $r['email'],
+                'action'     => $r['aksi'] === 'hapus' ? 'delete' : 'update',
+                'reason'     => $r['alasan'],
+                'old_values' => $nilai(json_decode($r['data_lama'], true)),
+                'new_values' => $baru ? $nilai($baru) : null,
+            ];
+        }, $stmt->fetchAll());
+
+        kirim($data, 200, ['data_simulasi' => false, 'page' => $page, 'page_size' => $pageSize, 'total' => $total]);
     }
 
     // GET /api/v1/alerts → peringatan dini dari tabel peringatan_dini (semua pengguna yang login)
@@ -1006,6 +1215,63 @@ try {
         kirim(ambilSensor($pdo, $idKab));
     }
 
+    // GET /api/v1/map/points → titik sensor untuk halaman Peta (format GeoJSON)
+    if ($method === 'GET' && $path === '/map/points') {
+        wajibLogin($pdo);
+        $titik = array_map(function ($s) {
+            $latest = $s['latest'];
+            unset($latest['variable_status']);
+            return [
+                'type'       => 'Feature',
+                'geometry'   => ['type' => 'Point', 'coordinates' => [$s['lng'], $s['lat']]],
+                'properties' => [
+                    'code'        => $s['code'],
+                    'label'       => $s['label'],
+                    'region_code' => $s['region_code'],
+                    'status'      => $s['status'],
+                    'is_offline'  => $s['is_offline'],
+                    'latest'      => $latest,
+                    'data_at'     => $s['data_at'],
+                ],
+            ];
+        }, ambilSensor($pdo, null));
+        kirim(['type' => 'FeatureCollection', 'features' => $titik]);
+    }
+
+    // GET /api/v1/harvest/monthly → jumlah panen per bulan untuk grafik di halaman Peta
+    if ($method === 'GET' && $path === '/harvest/monthly') {
+        wajibLogin($pdo);
+        $where  = ' WHERE 1 = 1';
+        $params = [];
+        if (!empty($_GET['region_id'])) {
+            $where   .= ' AND l.id_kabupaten = ?';
+            $params[] = array_search($_GET['region_id'], PETA_WILAYAH, true) ?: 0;
+        }
+        if (!empty($_GET['commodity_id'])) {
+            $where   .= ' AND p.id_komoditas = ?';
+            $params[] = (int) $_GET['commodity_id'];
+        }
+        $stmt = $pdo->prepare("SELECT DATE_FORMAT(p.tanggal_panen, '%Y-%m-01') AS bulan, l.id_kabupaten,
+                                      k.id_komoditas, k.nama_komoditas, SUM(p.jumlah_kg) AS total_kg,
+                                      SUM(COALESCE(p.luas_panen, l.luas_hektar)) AS luas,
+                                      MAX(p.tanggal_panen) AS terakhir
+                               FROM panen p
+                               JOIN lahan l     ON p.id_lahan = l.id_lahan
+                               JOIN komoditas k ON p.id_komoditas = k.id_komoditas" . $where . '
+                               GROUP BY bulan, l.id_kabupaten, k.id_komoditas, k.nama_komoditas
+                               ORDER BY bulan');
+        $stmt->execute($params);
+        kirim(array_map(fn($r) => [
+            'month'          => $r['bulan'],
+            'region_id'      => idWilayah($r['id_kabupaten']),
+            'commodity_id'   => (string) $r['id_komoditas'],
+            'commodity_name' => $r['nama_komoditas'],
+            'area_ha'        => (float) $r['luas'],
+            'production_kg'  => (float) $r['total_kg'],
+            'data_at'        => $r['terakhir'] . 'T00:00:00+07:00',
+        ], $stmt->fetchAll()));
+    }
+
     // GET /api/v1/regions → daftar 5 wilayah DIY untuk dashboard
     if ($method === 'GET' && $path === '/regions') {
         wajibLogin($pdo);
@@ -1066,6 +1332,16 @@ try {
         // Rentang waktu dari frontend (format ISO), diubah ke format MySQL
         $dari   = date('Y-m-d H:i:s', strtotime($_GET['from'] ?? '-1 day'));
         $sampai = date('Y-m-d H:i:s', strtotime($_GET['to'] ?? 'now'));
+
+        // Kalau sensor sudah lama tidak mengirim data, rentang digeser agar berakhir di pembacaan terakhir
+        $stmt = $pdo->prepare('SELECT MAX(waktu_baca) FROM pembacaan_sensor WHERE id_sensor = ?');
+        $stmt->execute([$sensor['id_sensor']]);
+        $terakhir = $stmt->fetchColumn();
+        if ($terakhir && $terakhir < $dari) {
+            $durasi = strtotime($sampai) - strtotime($dari);
+            $dari   = date('Y-m-d H:i:s', strtotime($terakhir) - $durasi);
+            $sampai = $terakhir;
+        }
 
         // Interval: raw = setiap pembacaan, 1h = rata-rata per jam, 1d = rata-rata per hari
         $interval  = in_array($_GET['interval'] ?? '', ['raw', '1h', '1d'], true) ? $_GET['interval'] : '1h';
