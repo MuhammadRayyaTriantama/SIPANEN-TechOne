@@ -38,6 +38,8 @@ CREATE TABLE pengguna (
     password_hash VARCHAR(255) NOT NULL,
     peran VARCHAR(50) NOT NULL,
     id_kabupaten INT NOT NULL,
+    aktif TINYINT(1) NOT NULL DEFAULT 1,
+    wajib_ganti_password TINYINT(1) NOT NULL DEFAULT 0,
 
     PRIMARY KEY (id_pengguna),
     CONSTRAINT uq_pengguna_email
@@ -173,6 +175,9 @@ CREATE TABLE panen (
     jumlah_kg DECIMAL(12,2) NOT NULL,
     id_lahan INT NOT NULL,
     id_komoditas INT NOT NULL,
+    luas_panen DECIMAL(10,2) NULL,
+    catatan VARCHAR(500) NULL,
+    dibuat_pada DATETIME NULL DEFAULT CURRENT_TIMESTAMP,
 
     PRIMARY KEY (id_panen),
 

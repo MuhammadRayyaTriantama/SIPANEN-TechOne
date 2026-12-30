@@ -1,9 +1,12 @@
 <?php
 // Menyimpan satu data panen baru
-function tambahPanen(PDO $pdo, string $tanggal, float $jumlahKg, int $idLahan, int $idKomoditas): bool {
-    $stmt = $pdo->prepare('INSERT INTO panen (tanggal_panen, jumlah_kg, id_lahan, id_komoditas)
-                           VALUES (?, ?, ?, ?)');
-    return $stmt->execute([$tanggal, $jumlahKg, $idLahan, $idKomoditas]);
+function tambahPanen(PDO $pdo, string $tanggal, float $jumlahKg, int $idLahan, int $idKomoditas,
+                     ?float $luasPanen = null, ?string $catatan = null): bool {
+    $stmt = $pdo->prepare('INSERT INTO panen (tanggal_panen, jumlah_kg, id_lahan, id_komoditas,
+                                              luas_panen, catatan, dibuat_pada)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)');
+    return $stmt->execute([$tanggal, $jumlahKg, $idLahan, $idKomoditas,
+                           $luasPanen, $catatan, date('Y-m-d H:i:s')]);
 }
 
 // Mengambil riwayat panen lengkap dengan nama lahan dan komoditas

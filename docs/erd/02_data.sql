@@ -82,6 +82,8 @@ INSERT INTO panen (id_panen, tanggal_panen, jumlah_kg, id_lahan, id_komoditas) V
 (7, '2026-11-12', 2100.00, 2, 2),
 (8, '2026-11-20', 2900.00, 3, 3);
 
+UPDATE panen SET dibuat_pada = tanggal_panen;
+
 -- 9. DATA PEMBACAAN SENSOR (10 baris)
 INSERT INTO pembacaan_sensor (id_pembacaan, waktu_baca, kelembapan_tanah, ph_tanah, suhu, kelembapan_udara, cuaca, id_sensor) VALUES
 (1, '2026-11-25 07:00:00', 68.50, 6.40, 26.50, 82.00, 'Cerah Berawan', 1),
