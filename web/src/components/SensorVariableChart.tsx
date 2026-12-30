@@ -209,7 +209,7 @@ export function SensorVariableChart({
               dataKey="value"
               stroke="var(--color-primary)"
               strokeWidth={2.25}
-              dot={false}
+              dot={numericValues.length <= 12 ? { r: 3 } : false}
               connectNulls={false}
               isAnimationActive={false}
             />

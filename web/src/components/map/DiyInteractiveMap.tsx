@@ -102,7 +102,7 @@ export function DiyInteractiveMap({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary-soft bg-primary-soft/40 px-4 py-3.5 sm:px-5">
         <div>
           <h2 className="text-lg font-semibold text-text">
-            Peta Wilayah &amp; 15 Titik Pemantauan DIY
+            Peta Wilayah &amp; {points.length} Titik Pemantauan DIY
           </h2>
           <p className="text-sm text-text-muted">
             Klik titik sensor untuk ringkasan kondisi lahan; peta dikunci pada wilayah DIY.

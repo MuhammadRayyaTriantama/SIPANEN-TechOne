@@ -132,7 +132,7 @@ export function MapPage() {
           title="Peta dan Grafik"
           description={
             <p>
-              Peta status kabupaten dan 15 <TermHint termId="sensor" /> DIY serta grafik tren{' '}
+              Peta status kabupaten dan <TermHint termId="sensor" /> DIY serta grafik tren{' '}
               <TermHint termId="agregat" /> panen, harga, dan kondisi lahan.
             </p>
           }

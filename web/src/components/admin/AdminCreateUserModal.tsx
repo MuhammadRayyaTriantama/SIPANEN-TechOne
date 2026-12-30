@@ -13,7 +13,7 @@ interface AdminCreateUserModalProps {
   onSubmit: (payload: CreateAdminUserRequest) => Promise<void>;
 }
 
-const USERNAME_PATTERN = /^[a-z0-9_]{4,32}$/;
+const USERNAME_PATTERN = /^[a-z0-9_.]{4,32}$/;
 
 /** Modal pembuatan akun baru oleh Admin (F-08 e, f, g) */
 export function AdminCreateUserModal({
@@ -61,7 +61,7 @@ export function AdminCreateUserModal({
     const normalizedUsername = username.trim().toLowerCase();
 
     if (!USERNAME_PATTERN.test(normalizedUsername)) {
-      nextErrors.username = 'Username harus 4–32 karakter (huruf kecil, angka, atau garis bawah).';
+      nextErrors.username = 'Username harus 4–32 karakter (huruf kecil, angka, titik, atau garis bawah).';
     }
     if (fullName.trim().length < 2) {
       nextErrors.fullName = 'Nama lengkap wajib diisi.';

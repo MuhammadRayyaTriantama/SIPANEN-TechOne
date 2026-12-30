@@ -7,6 +7,7 @@ export const HARVEST_ERRORS = {
   harvestDate: 'Tanggal panen tidak valid',
   areaHa: 'Luas panen harus antara 0,01 dan 100 hektar',
   quantityKg: 'Jumlah hasil panen harus lebih dari 0',
+  quantityMax: 'Jumlah hasil panen maksimal 10.000.000 kg',
   farmer: 'Petani wajib dipilih',
   notesMax: 'Catatan maksimal 500 karakter',
   reasonRequired: 'Alasan wajib diisi (minimal 5 karakter)',
@@ -110,9 +111,11 @@ export function validateHarvestForm(
     errors.areaHa = HARVEST_ERRORS.areaHa;
   }
 
-  const qtyNum = parseDecimalInput(values.quantityKg);
+  const qtyNum = parseQuantityInput(values.quantityKg);
   if (Number.isNaN(qtyNum) || qtyNum < 1) {
     errors.quantityKg = HARVEST_ERRORS.quantityKg;
+  } else if (qtyNum > 10_000_000) {
+    errors.quantityKg = HARVEST_ERRORS.quantityMax;
   }
 
   const trimmedNotes = values.notes.trim();
@@ -135,4 +138,11 @@ export function validateHarvestForm(
       ...(options.requireFarmer && values.farmerId ? { farmer_id: values.farmerId.trim() } : {}),
     },
   };
+}
+
+/** Membaca berat panen; titik pemisah ribuan dihapus dulu, jadi "13.200" dibaca 13200 */
+export function parseQuantityInput(raw: string): number {
+  const trimmed = raw.trim();
+  const isThousands = /^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(trimmed);
+  return parseDecimalInput(isThousands ? trimmed.replace(/\./g, '') : trimmed);
 }
