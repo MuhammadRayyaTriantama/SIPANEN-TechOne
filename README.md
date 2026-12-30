@@ -154,13 +154,17 @@ Di Git Bash Windows, perintah `docker exec` yang berisi alamat diawali `/` perlu
 | Login, profil, logout | Masuk | `pengguna` |
 | Input, riwayat, koreksi, dan hapus panen | Input Panen, Riwayat Panen, Data Panen | `panen`, `riwayat_panen` |
 | Daftar petani untuk penyuluh | Input Panen | `pengguna` |
-| Kelola pengguna (lihat dan buat akun) | Admin → Pengguna | `pengguna` |
+| Kelola pengguna (buat akun, ubah peran, nonaktifkan, password sementara, penugasan) | Admin → Pengguna | `pengguna` |
 | Peringatan dini | Peringatan | `peringatan_dini`, `prediksi_panen` |
 | Prediksi panen per wilayah | Prediksi | `prediksi_panen` |
 | Estimasi dan riwayat harga | Harga | `estimasi_harga`, `harga_komoditas` |
 | Kondisi lahan dari sensor | Pemantauan | `sensor`, `pembacaan_sensor` |
+| Ringkasan wilayah | Dashboard | `panen`, `sensor`, `prediksi_panen`, `estimasi_harga`, `peringatan_dini` |
+| Titik sensor dan grafik panen bulanan | Peta | `sensor`, `panen` |
+| Ganti password | Akun Saya | `pengguna` |
+| Log koreksi panen | Admin → Audit | `riwayat_panen` |
 
-Dashboard, peta, cuaca, laporan, ulasan, dan aksi lanjutan admin (ubah peran, reset password, nonaktifkan akun) masih memakai data simulasi.
+Prakiraan cuaca, laporan, ulasan, log aktivitas, status layanan, dan kunci sensor masih memakai data simulasi.
 
 ## REST API v1
 

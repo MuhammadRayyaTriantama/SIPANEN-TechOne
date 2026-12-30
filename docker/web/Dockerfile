@@ -16,7 +16,6 @@ WORKDIR /var/www/html
 COPY api ./api
 COPY config ./config
 COPY models ./models
-COPY panen ./panen
 COPY cek_koneksi.php ./
 COPY --from=frontend /app/dist/ ./
 
