@@ -29,7 +29,7 @@ describe('Kepatuhan Antarmuka Bagian 23 & Ketahanan Error Jaringan (T-18)', () =
     const dataRoutes = [
       { path: '/dashboard', heading: 'Dashboard Wilayah' },
       { path: '/pemantauan', heading: 'Pemantauan Kondisi Lahan' },
-      { path: '/prediksi', heading: 'Prediksi Hasil Panen' },
+      { path: '/prediksi', heading: 'Prediksi Hasil Panen dan Harga' },
       { path: '/harga', heading: 'Estimasi Harga Komoditas' },
       { path: '/peringatan', heading: 'Peringatan Dini' },
       { path: '/peta', heading: 'Peta dan Grafik' },

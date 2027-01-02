@@ -1,6 +1,7 @@
 import type { HarvestPredictionItem } from '../services/types';
 import { formatMonthId, formatNumberId } from '../utils/formatters';
 import { DataTimestamp } from './DataTimestamp';
+import { PredictionPriceBox } from './PredictionPriceBox';
 import { StatusBadge } from './StatusBadge';
 import { TermHint } from './TermHint';
 
@@ -34,12 +35,6 @@ function groupByCommodity(items: HarvestPredictionItem[]): PredictionGroup[] {
   }));
 }
 
-function formatHumanMethod(method: string): string {
-  if (method === 'rata_rata_musiman_x_tren_x_kondisi_lahan_v1') {
-    return 'Rata-rata musiman × tren × kondisi lahan';
-  }
-  return method.replace(/_/g, ' ');
-}
 
 function PredictionValueCell({
   item,
@@ -83,7 +78,7 @@ function PredictionValueCell({
           <StatusBadge status="perlu_ditinjau" />
         ) : null}
       </div>
-      <p className="text-sm text-text-muted">
+      <p className="text-sm text-text-muted" hidden={item.range_low_kg === null}>
         Rentang: <span className="tabular-nums">{rangeText}</span>
       </p>
       {item.display_note ? <p className="text-xs text-text-muted">{item.display_note}</p> : null}
@@ -110,20 +105,12 @@ export function PredictionListView({ predictions }: PredictionListViewProps) {
         >
           <div className="border-b border-primary-soft bg-primary-soft/45 px-4 py-4 sm:px-5">
             <h2 className="text-lg font-semibold text-text">{group.commodityName}</h2>
-            <p className="mt-0.5 text-sm text-text-muted">
-              Metode: {formatHumanMethod(group.method)}
-            </p>
-            <details className="mt-1 text-xs text-text-muted">
-              <summary className="cursor-pointer font-medium text-primary hover:underline">
-                Kode teknis model
-              </summary>
-              <code className="mt-1 inline-block rounded bg-surface px-2 py-0.5 text-xs text-text-muted">
-                {group.method}
-              </code>
-            </details>
           </div>
 
           <div className="p-4 sm:p-5">
+            {group.items[0]?.price ? (
+              <PredictionPriceBox price={group.items[0].price} risk={group.items[0].failure_risk} />
+            ) : null}
             {/* Tabel layar lebar */}
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-base">

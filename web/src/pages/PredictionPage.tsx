@@ -110,7 +110,7 @@ export function PredictionPage() {
       <div className="space-y-6">
         <PageHeaderBanner
           eyebrow="Analitik Produksi DIY"
-          title="Prediksi Hasil Panen"
+          title="Prediksi Hasil Panen dan Harga"
           description={
             <p>
               <TermHint termId="prediksi-panen" label="Prediksi panen" /> 3 bulan ke depan secara{' '}
@@ -173,8 +173,8 @@ export function PredictionPage() {
         >
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <p>
-            <strong>Estimasi sederhana, bukan jaminan hasil panen.</strong> Nilai prediksi dihitung
-            otomatis oleh sistem dari data historis panen dan kondisi lahan, tanpa ketikan manual.
+            <strong>Estimasi sederhana, bukan jaminan hasil panen.</strong> Prediksi harga mengikuti
+            tren harga pasar dan risiko gagal panen: makin banyak gagal panen, harga makin naik.
           </p>
         </div>
 

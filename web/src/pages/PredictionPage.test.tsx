@@ -24,7 +24,7 @@ describe('Halaman Prediksi Hasil Panen (T-09 / F-04)', () => {
     setMockSessionByUsername('petani_sleman_1');
     renderPredictionPage();
 
-    expect(await screen.findByRole('heading', { name: 'Prediksi Hasil Panen' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Prediksi Hasil Panen dan Harga' })).toBeTruthy();
     expect(
       screen.getAllByText(/Estimasi sederhana, bukan jaminan hasil panen/i).length,
     ).toBeGreaterThan(0);

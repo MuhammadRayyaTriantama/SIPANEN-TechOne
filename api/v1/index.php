@@ -294,6 +294,32 @@ function formatPeringatan(array $r): array {
     ];
 }
 
+// Pengaruh risiko gagal panen terhadap harga (persen): makin banyak lahan yang berisiko, makin besar kenaikannya
+const KENAIKAN_RISIKO = ['Tinggi' => 15, 'Sedang' => 5, 'Rendah' => 0];
+
+// Menghitung lahan yang berisiko gagal panen dan rata-rata kenaikan harganya untuk satu komoditas di satu wilayah
+function pengaruhGagalPanen(PDO $pdo, int $idKab, int $idKomoditas): array {
+    $stmt = $pdo->prepare('SELECT pp.tingkat_risiko FROM prediksi_panen pp JOIN lahan l ON pp.id_lahan = l.id_lahan
+                           WHERE l.id_kabupaten = ? AND pp.id_komoditas = ?');
+    $stmt->execute([$idKab, $idKomoditas]);
+    $risiko = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+    $persen = $risiko ? array_sum(array_map(fn($x) => KENAIKAN_RISIKO[$x], $risiko)) / count($risiko) : 0;
+    return [
+        'persen'   => round($persen, 1),
+        'berisiko' => count(array_filter($risiko, fn($x) => $x === 'Tinggi')),
+        'total'    => count($risiko),
+    ];
+}
+
+// Kalimat penjelasan hubungan risiko gagal panen dengan harga
+function alasanHarga(float $persen, int $berisiko, string $arah): string {
+    if ($persen > 0 && $arah !== 'naik') return 'Tren harga pasar sedang turun, tetapi tertahan oleh risiko gagal panen.';
+    if ($berisiko > 0) return 'Risiko gagal panen tinggi, pasokan berkurang, sehingga harga diprediksi naik.';
+    if ($persen > 0)   return 'Ada risiko gagal panen sedang, sehingga harga terdorong sedikit naik.';
+    return 'Risiko gagal panen rendah, sehingga harga hanya mengikuti tren pasar.';
+}
+
 // Prediksi panen per lahan dijumlahkan menjadi prediksi per wilayah, komoditas, dan bulan;
 // tingkat risiko diambil yang paling tinggi (Tinggi = 3, Sedang = 2, Rendah = 1)
 function ambilPrediksi(PDO $pdo, array $syarat, array $params): array {
@@ -313,6 +339,16 @@ function ambilPrediksi(PDO $pdo, array $syarat, array $params): array {
     $stmt->execute($params);
 
     $namaRisiko = [3 => 'Tinggi', 2 => 'Sedang', 1 => 'Rendah'];
+    $baris = $stmt->fetchAll();
+
+    // Prediksi harga per wilayah dan komoditas, untuk ditampilkan bersama prediksi panennya
+    $harga = [];
+    foreach (array_unique(array_column($baris, 'id_kabupaten')) as $idKab) {
+        foreach (ambilEstimasiHarga($pdo, (int) $idKab) as $h) {
+            $harga[$idKab . '-' . $h['commodity_id']] = $h;
+        }
+    }
+
     return array_map(fn($r) => [
         'id'             => 'pred-' . $r['id_kabupaten'] . '-' . $r['id_komoditas'] . '-' . substr($r['bulan'], 0, 7),
         'region_id'      => idWilayah($r['id_kabupaten']),
@@ -329,7 +365,9 @@ function ambilPrediksi(PDO $pdo, array $syarat, array $params): array {
         'display_note'   => 'Tingkat risiko gagal panen: ' . $namaRisiko[(int) $r['risiko']],
         'last_good_at'   => null,
         'data_at'        => date('c'),
-    ], $stmt->fetchAll());
+        'failure_risk'   => $namaRisiko[(int) $r['risiko']],
+        'price'          => $harga[$r['id_kabupaten'] . '-' . $r['id_komoditas']] ?? null,
+    ], $baris);
 }
 
 // Estimasi harga terbaru per komoditas di satu wilayah, beserta harga pasar terakhirnya
@@ -351,15 +389,26 @@ function ambilEstimasiHarga(PDO $pdo, int $idKab): array {
                            ORDER BY k.nama_komoditas');
     $stmt->execute([$idKab]);
 
-    return array_map(function ($r) {
+    return array_map(function ($r) use ($pdo) {
         $sekarang = $r['harga_terakhir'] !== null ? (float) $r['harga_terakhir'] : null;
-        $estimasi = (float) $r['harga_estimasi'];
+
+        // Prediksi harga = estimasi tren pasar, dinaikkan sesuai risiko gagal panen
+        $tren     = (float) $r['harga_estimasi'];
+        $gagal    = pengaruhGagalPanen($pdo, (int) $r['id_kabupaten'], (int) $r['id_komoditas']);
+        $estimasi = round($tren * (1 + $gagal['persen'] / 100));
 
         // Persentase perubahan dan jarak minggu hanya bisa dihitung kalau ada harga pasar
         $persen = $sekarang ? round(($estimasi - $sekarang) / $sekarang * 100, 1) : null;
         $minggu = $r['tanggal_harga']
             ? max(1, (int) round((strtotime($r['tanggal_estimasi']) - strtotime($r['tanggal_harga'])) / 604800))
             : 4;
+
+        // Arah harga dihitung ulang kalau ada pengaruh gagal panen; beda di bawah 1% dianggap stabil
+        $arah = strtolower($r['arah_perubahan']);   // Naik → naik
+        if ($gagal['persen'] > 0) {
+            $beda = $persen ?? $gagal['persen'];
+            $arah = $beda >= 1 ? 'naik' : ($beda <= -1 ? 'turun' : 'stabil');
+        }
 
         return [
             'id'              => (string) $r['id_estimasi'],
@@ -372,12 +421,14 @@ function ambilEstimasiHarga(PDO $pdo, int $idKab): array {
             'current_price'   => $sekarang,
             'estimated_price' => $estimasi,
             'change_pct'      => $persen,
-            'direction'       => strtolower($r['arah_perubahan']),   // Naik → naik
+            'direction'       => $arah,
             'range_low'       => null,
             'range_high'      => null,
             'method'          => 'data_estimasi_sipanen',
             'review_status'   => 'normal',
             'display_note'    => $sekarang ? null : 'Belum ada data harga pasar untuk komoditas ini.',
+            'failure_pct'     => $gagal['persen'],
+            'failure_reason'  => alasanHarga($gagal['persen'], $gagal['berisiko'], $arah),
             'last_good_at'    => null,
             'data_at'         => date('c'),
         ];

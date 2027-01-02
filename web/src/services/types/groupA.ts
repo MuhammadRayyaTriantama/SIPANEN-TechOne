@@ -121,7 +121,17 @@ export interface HarvestMonthlyItem {
   data_at: string;
 }
 
+export interface PredictionPrice {
+  current_price: number | null;
+  estimated_price: number;
+  change_pct: number | null;
+  direction: 'naik' | 'turun' | 'stabil';
+  failure_reason?: string;
+}
+
 export interface HarvestPredictionItem {
+  failure_risk?: string;
+  price?: PredictionPrice | null;
   id: string;
   region_id: string;
   region_name: string;
